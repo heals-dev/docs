@@ -3,7 +3,7 @@
 heals holds the keys to production. It has to be tested the way it will be
 attacked and the way it will fail. This page covers the method, what each
 suite proves, the CI pipeline, the manual checks we run before a release, and
-the gaps we know about. State as of app commit `6f3c84e`, 11 Dec 2026. How
+the gaps we know about. State as of app commit `395e4fe`, 11 Dec 2026. How
 the system works: [16-how-it-works.md](16-how-it-works.md).
 
 ## Principles
@@ -111,12 +111,14 @@ event sink grows its mailbox and drains.
 
 | Package | Tests | Proves |
 |---|---|---|
-| `protocol/conformance` | 2 | Go verifies the same vectors: fingerprints; ML-DSA-87 (`crypto/mldsa`), ECDSA P-384 and Ed25519 signatures |
+| `protocol/conformance` | 3 | Go verifies the same vectors: fingerprints; ML-DSA-87 (`crypto/mldsa`), ECDSA P-384 and Ed25519 signatures; and `TestAdmissionOrder` runs every admission vector, with its full context, through `protocol/admission` and gets the same decision as Elixir |
 | `heal_k8s/internal/detect` | 12 | Restart = crash, OOM kill, first sighting ignores past restarts but reports a current crash loop, start failures once on entry, readiness lost, unlabelled pods ignored, replicas share a source, stuck rollouts |
 | `heal_k8s/internal/signal` | 3 | Symptom to wire; unknown severity and unrepresentable data refused |
 | `heal_k8s/internal/watch` | 1 | Informers (fake clientset) turn object changes into symptoms |
-| `heal_k8s/internal/link` | 17 | Hello/Welcome/batches/heartbeats, bounded buffer, reconnect, refusal backoff, one link per patient; TLS profile and hybrid PQ negotiated with P-384 and ML-DSA-87 certificates, no client certificate refused; delivery acks (ids, resend, retry, bound, old healer) |
-| `heal_k8s/cmd/heal-k8s` | 2 | TLS flags all or nothing (no silent plaintext); the profile is loaded |
+| `heal_k8s/internal/remedy` | 6 | Against a client-go fake clientset: the catalogue and its descriptors; `rollback_rollout` returns to the previous revision (without copying the ReplicaSet hash label) and its undo restores the template; no previous revision is an error; `scale` bounds (0–50, whole numbers) and undo; `restart_rollout` sets its annotation and can't be undone; and **a treatment for `checkout` never reaches `payments`**, for every remedy, plus malformed workloads refused |
+| `heal_k8s/internal/treat` | 5 | Signed ML-DSA-87 steps: apply, then undo once (a second undo is refused); every refusal (forged signature, other patient, expired, unknown remedy, invalid params, replay, kill switch) runs nothing; per-patient rate limit; apply failure, deadline and failed undo reported as `FAILED`; without pinned keys nothing runs |
+| `heal_k8s/internal/link` | 19 | Hello/Welcome/batches/heartbeats, bounded buffer, reconnect, refusal backoff, one link per patient; TLS profile and hybrid PQ negotiated with P-384 and ML-DSA-87 certificates, no client certificate refused; delivery acks (ids, resend, retry, bound, old healer); remedies announced in Hello, a treatment from the healer runs and its result goes back on the stream; without an executor treatments are refused |
+| `heal_k8s/cmd/heal-k8s` | 3 | TLS flags all or nothing (no silent plaintext); the profile is loaded; `--healer-key` files read (none means watch only, a missing file is an error) |
 
 All Go tests run with the race detector.
 
@@ -169,6 +171,7 @@ changelog. Done so far:
 | ML-DSA-87 PKI end to end | OpenSSL, the Go operator and a BEAM probe connect to the healer with ML-DSA-87 certificates on both sides; the operator's certificate claiming a patient it isn't allowed gets `not_authorized`. Found: Go reads only seed-only ML-DSA keys |
 | Postgres with TLS 1.3 only | The healer connects with TLS 1.3, AES-256-GCM, P-384 |
 | Official OpenTelemetry Go exporter | Protobuf with gzip, error span becomes an incident with hex trace id |
+| **heal-k8s acts** (kind) | `checkout` deployed a crashing revision (`FAULT=crash`, revision 2). The healer proposed runbook `checkout/crash_loop_after_deploy`; `rollback_rollout` was applied 33 ms later (the Kubernetes update took 6 ms); the healthy pod was back within 8 s; kept after the 10 s grace and 30 s settle window. The cluster was deleted afterwards |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
 
 ## Known gaps
@@ -185,6 +188,7 @@ changelog. Done so far:
 - **Health contracts are the built-in v0 only** (crash or give-up in the
   window); configurable contracts (OPA/Rego) and latency/error-rate vitals
   are planned.
-- **Kubernetes tests use a fake clientset**; the real-cluster check is manual.
+- **Kubernetes tests use a fake clientset**; the real-cluster checks (signals
+  and the rollback heal) are manual, on kind.
 - **No load or soak tests yet**, and no fuzzing of the protobuf decoders;
   both are planned before the healer runs anywhere shared.

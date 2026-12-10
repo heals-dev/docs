@@ -71,6 +71,12 @@ Every SDK passes one shared **conformance suite** in `protocol/`: signature
 checks, expiry, unknown remedies refused, validate before apply, errors
 passed through, rollback semantics.
 
+The Go side of the admission checks already exists as a library,
+`protocol/admission` (the same order as `HealProtocol.Admission`, plus reading
+the healer's pinned key files). The conformance suite runs every admission
+vector through it, so the Go SDK and the Kubernetes operator, which uses it
+today, start from checks that agree with the BEAM probe byte for byte.
+
 ## Polyglot playground
 
 `examples/polyglot-shop` runs on a local kind cluster with `patient_zero`:

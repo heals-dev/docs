@@ -1,6 +1,6 @@
 # 16 — How heals works, end to end
 
-This walks through what is **built today** (app commit `6f3c84e`, protocol
+This walks through what is **built today** (app commit `395e4fe`, protocol
 1.2), from the moment something goes wrong in a patient to the incident row
 in the healer's database, the questions the healer can ask back, and the
 signed, verified fix it applies. Paths are
@@ -141,8 +141,9 @@ for a reason that may pass; the batch goes again at the next heartbeat.
 
 ### 2b. Kubernetes operator (Go)
 
-`probes/heal_k8s`, binary `heal-k8s`. It watches; it never changes anything
-in the cluster.
+`probes/heal_k8s`, binary `heal-k8s`. It watches labelled workloads and,
+when the healer sends a signed treatment, acts on them through a closed set of
+Kubernetes remedies (8i).
 
 - **Opt-in by label.** Only objects labelled `heals.dev/patient: <name>` count
   (`internal/detect`). Pods are filtered by the label on the server side;
@@ -172,8 +173,12 @@ symptom into a wire signal (namespace and reason travel in `data`).
   (`spiffe://heals.dev/probe/k8s`) and the healer decides which patients it
   may speak for.
 - **Flags.** `--healer`, `--kubeconfig`, `--namespace`, `--tls-cert`,
-  `--tls-key`, `--tls-ca`, `--tls-server-name`, `-v`. The three TLS files go
-  together: a partial set is a startup error, never a silent plaintext link.
+  `--tls-key`, `--tls-ca`, `--tls-server-name`, `--healer-key`,
+  `--kill-switch`, `-v`. The three TLS files go together: a partial set is a
+  startup error, never a silent plaintext link. `--healer-key` takes
+  comma-separated public key files of the healer to pin; without them the
+  operator only watches and refuses every treatment. `--kill-switch` refuses
+  every treatment while signals keep flowing.
 
 ### 2c. HTTP ingest (no probe at all)
 
@@ -338,7 +343,7 @@ warn.
 
 ## 8. Healing: from incident to verified fix
 
-Built in app commit `6f3c84e`. The whole loop is deterministic: runbooks,
+Built in app commits `6f3c84e` (the loop, BEAM) and `395e4fe` (Kubernetes). The whole loop is deterministic: runbooks,
 a policy gate and signed steps. No model is involved.
 
 ```
@@ -360,7 +365,7 @@ incident opened/updated ──telemetry──► Healer.Healing
                                   probe: HealProbe.Executor (8 checks) → remedy → TreatmentResult
                                          │
                                          ▼
-                          settle window → Health.verdict(since: applied_at)
+                  grace + settle window → Health.verdict(since: applied_at + grace)
                                    healthy ─► kept        otherwise ─► rollback
 ```
 
@@ -407,6 +412,12 @@ Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`.
 The first match wins. Patient zero's runbook: when
 `PatientZero.Orders.Supervisor` gives up, run `quarantine_message`, then
 `restart_child` of that supervisor under `PatientZero.Supervisor`.
+
+The checkout runbook (`checkout/crash_loop_after_deploy`): when
+`deployment/checkout` crash-loops, run `rollback_rollout` with
+`workload: "{{source}}"`, returning the deployment to its previous revision.
+It is scoped to the `checkout` patient, so BEAM crashes elsewhere don't
+produce proposals for a remedy their probes don't offer.
 
 ### 8d. Policy gate (`Healer.Healing.Policy`, pure)
 
@@ -457,9 +468,13 @@ For each step, in order:
    - `APPLIED`: record the `undo_ref` and go on.
    - `REJECTED`, `FAILED` or no answer: roll back.
 
-After the last step comes the settle window (30 s). Then
-`Health.verdict(since: applied_at)`: `:healthy` keeps the treatment, anything
-else rolls it back.
+After the last step comes a short grace (`grace_ms`, 10 s), then the settle
+window (30 s). The verdict counts only failures after the grace:
+`Health.verdict(since: applied_at + grace)`. The grace is there because a
+change takes a moment to take effect: a rollout replaces pods over a few
+seconds, and the old crashing pod can still report one more crash, which must
+not count as a relapse. `:healthy` keeps the treatment, anything else rolls it
+back.
 
 **Rollback** undoes the applied steps newest first, sending `ACTION_ROLLBACK`
 with each step's `undo_ref` (step index 1000 + i). Forward-only steps can't be
@@ -534,6 +549,49 @@ folder is git-ignored); patient zero pins the public file when it exists.
 
 Try it: `tools/dev/healer.sh`, then `tools/dev/heal-demo.sh`.
 
+### 8i. Kubernetes: heal-k8s acts
+
+The operator announces its remedies in each patient's `Hello`, and the healer
+treats them like any other probe's: same runbooks, same gate, same signed
+steps.
+
+| Remedy | Level | Reversibility | What it does |
+|---|---|---|---|
+| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. |
+| `scale` | 2 | reversible | Sets `replicas` (a whole number, 0 to 50). The undo restores the previous count. |
+| `restart_rollout` | 1 | forward-only | Restarts every pod, like `kubectl rollout restart` (annotation `heals.dev/restartedAt`). |
+
+All three are domain `infra`, blast radius `application`
+(`probes/heal_k8s/internal/remedy`).
+
+**Patient scoping.** Params name the target as `workload: "deployment/<name>"`
+(the signal's source) and optionally `namespace`. A remedy only acts on a
+deployment labelled `heals.dev/patient=<the step's patient>`; without
+`namespace` the name must be unique among that patient's deployments. A
+treatment for `checkout` can never reach `payments`.
+
+**Executor** (`internal/treat`). One executor serves every patient's link:
+
+1. Admission with `protocol/admission`: the Go mirror of
+   `HealProtocol.Admission`, same order, same conformance vectors (bad
+   signature, patient, expiry with 30 s skew, replay, registered remedy, kill
+   switch, rate limit, validation). For a rollback, the `undo_ref` must name a
+   step this executor applied, for the same patient and remedy.
+2. The remedy runs with a deadline (30 s by default; Kubernetes calls can be
+   slow). A failure or a timeout is a `FAILED` result.
+3. Undo data stays in the operator behind a random `undo_ref`, usable once.
+   Nonces are kept until expiry plus skew. The rate limit is per patient
+   (6 a minute).
+
+**On the link.** A `TreatmentRequest` is handed to the executor in its own
+goroutine; the result goes back through the link's main loop, because a gRPC
+stream must not be written from two goroutines.
+
+Seen on a kind cluster: `checkout` deployed a crashing revision; 33 ms after
+the healer proposed it, `rollback_rollout` was applied (the Kubernetes update
+itself took 6 ms); the healthy pod was back within 8 s, and the treatment was
+kept after the 10 s grace and 30 s settle window.
+
 ## 9. Configuration
 
 Healer environment (`apps/healer/config/runtime.exs`):
@@ -557,7 +615,8 @@ Healer environment (`apps/healer/config/runtime.exs`):
 Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
 timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
 
-Healing (`config :healer, :healing`): verdict window 60 s, settle window 30 s,
+Healing (`config :healer, :healing`): verdict window 60 s, grace 10 s
+(`grace_ms`), settle window 30 s,
 step deadline 15 s, cooldown 60 s per incident, budgets 3 per patient and 2
 per fingerprint in 10 min, per-patient `modes`, and `enabled` (off in tests
 unless a test turns it on). Runbooks: `config :healer, :runbooks`.
@@ -567,8 +626,10 @@ unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
 | Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Configurable health contracts (OPA/Rego) |
+| Kubernetes remedies: rollback, scale, restart, scoped to the patient's label | NetworkPolicy isolation, ConfigMap revert, OpenFeature flag remedy |
+| Go admission library (`protocol/admission`), conformance-checked | Approval delivery and heal modes ([18](18-approvals-and-heal-modes.md)) |
 | Probe protocol 1.2 with delivery acknowledgements | Treatment results redelivered after a reconnect |
-| mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | Kubernetes and flag remedies |
+| mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |
 | Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, not only `approve/1` |
 | Read-only introspection | Go, Python, Rust SDKs; agents (Phase 3) |
 | Healing: runbooks, policy gate, signed steps, settle-window verification, rollback, freeze, hash-chained intent log | Durable spooling of unacknowledged batches |

@@ -47,10 +47,11 @@ Then:
 - ✅ **Policy gate**: verdict, offered remedies, frozen, budgets, flapping, autonomy modes, kill switch
 - ✅ **Runbooks as data**; probe executor with the eight admission checks. **Demo done:** patient zero heals a crash loop by itself (`tools/dev/heal-demo.sh`)
 - Configurable health contracts (OPA/Rego) with vitals: latency, error rate, mailbox growth
-- Approvals in a console (today: `Healer.Healing.approve/1`)
+- Approvals that reach people (console inbox, CLI, webhook, chat) and heal modes set through the SDK (in place, elsewhere first, dry run): proposed in [18](18-approvals-and-heal-modes.md); today: `Healer.Healing.approve/1`
 - Treatment results redelivered after a reconnect (today a lost result counts as no answer and rolls back)
 - Better grouping for generic exception types (Go's `*errors.errorString` would put unrelated errors in one incident)
-- Kubernetes remedies: roll back a rollout, restart, scale, isolate with a NetworkPolicy, revert a ConfigMap
+- ✅ **Kubernetes remedies**: roll back a rollout, scale, restart, each scoped to the patient's label; heal-k8s runs signed steps through the Go admission library (`protocol/admission`). **Demo done:** a bad deploy of checkout rolled back by itself on kind and verified
+- Kubernetes remedies still to come: isolate with a NetworkPolicy, revert a ConfigMap
 - OpenFeature flag remedy
 - **SDKs v0: Go, Python and Rust** (vitals and remedies, dial-out, signature checks), with the conformance suite
 - `examples/polyglot-shop` on kind: checkout (Go), payments (Python), notifications (TypeScript), plus patient zero

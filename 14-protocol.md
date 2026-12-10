@@ -180,4 +180,5 @@ operator: [16-how-it-works.md](16-how-it-works.md). How it's tested:
 | `protocol/gen.sh` | Regenerates Go (`protocol/gen/go`) and Elixir (`libs/heal_protocol/lib/heals`) code, and the healer's OTLP messages from `protocol/third_party/opentelemetry-proto` |
 | `libs/heal_protocol` | Elixir: conversions, ML-DSA-87 / ECDSA P-384 / Ed25519 signing, admission checks, the TLS profile, the OTP floor |
 | `protocol/conformance/vectors.json` | Shared vectors: fingerprints and 17 admission cases with ML-DSA-87, ECDSA P-384 and Ed25519 keys |
-| `protocol/conformance/*_test.go` | Go reads the same vectors |
+| `protocol/admission` | Go: the admission checks in the same order, and `ReadPinned` for the healer's key files (used by heal-k8s; ready for the Go SDK) |
+| `protocol/conformance/*_test.go` | Go reads the same vectors, and runs every admission case, with its context, through `protocol/admission` |
