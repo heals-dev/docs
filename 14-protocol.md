@@ -66,6 +66,14 @@ probe ◄►Heartbeat──────────► healer        every 15 s;
 - `undo_ref`: an opaque handle; the probe keeps the real undo data locally
 - `reason` when rejected or failed (below), `detail`, `duration_ms`
 
+Both are used end to end since app commit `6f3c84e`: the healer's executor
+sends one signed step at a time and waits for its result (15 s deadline);
+rollbacks are steps with `ACTION_ROLLBACK`, the `undo_ref` from the applied
+step, and `step_index` 1000 + the original index. The healer accepts a result
+only from a session of the treatment's patient. A result lost to a dropped
+connection counts as no answer, and the treatment rolls back. How it fits
+together: [16-how-it-works.md](16-how-it-works.md), section 8.
+
 ## What a probe checks before running anything
 
 In this order. Any failure returns REJECTED with the reason and runs nothing.

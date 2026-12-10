@@ -3,7 +3,7 @@
 heals holds the keys to production. It has to be tested the way it will be
 attacked and the way it will fail. This page covers the method, what each
 suite proves, the CI pipeline, the manual checks we run before a release, and
-the gaps we know about. State as of app commit `341f4b4`, 11 Dec 2026. How
+the gaps we know about. State as of app commit `6f3c84e`, 11 Dec 2026. How
 the system works: [16-how-it-works.md](16-how-it-works.md).
 
 ## Principles
@@ -41,6 +41,9 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
    - A TLS test's server socket belonged to a `Task` and closed when the task
      ended, before the client read the peer certificate. Seen only on CI.
      Fixed in the test: the socket is handed to the test process.
+   - `top_processes` returned fewer than its limit when a ranked process
+     ended before it was described. Fixed in the code: processes are described
+     in rank order and the next one fills the place of one that ended.
 6. **Nothing merges with warnings.** Compiler warnings, formatter diffs and
    strict lint findings fail the build, in tests too.
 
@@ -54,20 +57,21 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `remedy_test.exs`, `remedy_descriptor_test.exs` | Descriptors: levels, domains (app, infra, ops), reversibility, blast radius in range; undeclared keys dropped so the policy gate sees only declared metadata |
 | `treatment_and_verdict_test.exs`, `treatment_edge_test.exs` | Treatment shape; the healer never acts on `healthy` or `unknown`; only `violated` requires forensics first |
 
-### heal_probe — 61 tests, 95% coverage
+### heal_probe — 74 tests, 95% coverage
 
 | File | Proves |
 |---|---|
 | `collection_test.exs` | Real crashes become `crash`, a supervisor giving up becomes `supervisor_gave_up`; SASL settings and the console filter are restored when the probe stops |
 | `collector_test.exs` | Batches oldest first; a full buffer drops the oldest and reports the count; timer flushes; log-event mapping (temporary children stopped on purpose aren't crashes, malformed reports ignored); telemetry rules send scalars only |
-| `link_test.exs` | Against a fake healer over real gRPC: Hello with remedies, Welcome, batches, heartbeats; buffering while the healer is down; refusal backs off; reconnect after the healer dies; answering queries; **delivery acks**: ids, resend unchanged after reconnect, retry at heartbeat, bounded pending, an old healer gets no ids |
+| `link_test.exs` | Against a fake healer over real gRPC: Hello with remedies, Welcome, batches, heartbeats; buffering while the healer is down; refusal backs off; reconnect after the healer dies; answering queries; **delivery acks**: ids, resend unchanged after reconnect, retry at heartbeat, bounded pending, an old healer gets no ids; **treatments**: a signed step from the healer runs and its result goes back, an unregistered remedy is refused, a result finished while disconnected is logged |
+| `executor_test.exs` (12) | Signed treatment steps: an admitted step runs and its `undo_ref` rolls it back once; every admission check refuses in order and nothing runs (bad signature, patient, expired, unknown remedy, invalid params, replay, kill switch); the rate limit; a raising remedy fails and the probe carries on; a hanging remedy stops at its deadline; forward-only steps can't be undone; a rollback must name its remedy; garbage envelopes and odd actions refused; a failing undo reported; keys from files, a bad key file stops the probe; no pinned keys, nothing runs |
 | `link_queries_test.exs` | Query workers: at most four at once, deadlines kill and forget, late answers dropped, a failed send reconnects |
 | `queries_test.exs` | `vm`, `top_processes` (sorting, limits, validation), `process_info` without state, `supervision_tree` depth; unknown names never create atoms |
 | `remedies_test.exs`, `remedies_isolation_test.exs` | The allow-list: only registered remedies run, params validated before apply, duplicates refused at start, a raising or slow remedy can't break the list, the list can't change after start |
 | `remedy/restart_child_test.exs` | Restart with a fresh process, forward-only, refuses unknown targets, failure leaves the child down and says so |
 | `otp_floor_test.exs` | A vulnerable OTP only warns |
 
-### heal_protocol — 37 tests, 98% coverage
+### heal_protocol — 39 tests, 97% coverage
 
 | File | Proves |
 |---|---|
@@ -75,8 +79,9 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `convert_test.exs` | Signals and descriptors round-trip the wire; unknown types and missing times refused, not guessed; envelopes verify only with the pinned key and algorithm, untampered; Ed25519 only when allowed; version compatibility by major; the TLS profile values |
 | `tls_test.exs` | Mutual TLS with ML-DSA-87 certificates on both sides and the hybrid group; a peer that only allows ECDSA can't verify an ML-DSA certificate |
 | `runtime_test.exs` | The OTP floor per release line, including below-floor and unsupported lines |
+| `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
-### healer — 85 tests, 96% coverage
+### healer — 103 tests, 95% coverage
 
 | File | Proves |
 |---|---|
@@ -90,6 +95,9 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `ingest/transport_test.exs` | Ingest plaintext only on loopback; with TLS, only TLS 1.3 with the heals profile |
 | `repo_test.exs` | Database plaintext only on loopback; any other host needs a CA and gets verified TLS 1.3 |
 | `otp_floor_test.exs` | The healer refuses a vulnerable OTP unless overridden |
+| `healing/units_test.exs` (7) | The policy gate's guards in order and the whole autonomy table, the kill switch dropping to observe; runbook matching and param filling; the intent-log chain, and an edited entry breaking `verify/0` at that entry; verdicts unknown/degraded/healthy and `since` |
+| `healing/healing_test.exs` (6) | End to end over real gRPC with a real `HealProbe` and a pinned ML-DSA-87 key: a degraded patient is treated, verified healthy and kept; a relapse during the settle window rolls back every reversible step; a step the probe refuses rolls back the steps before it; level 3 waits for approval and runs once approved; no connected probe means `verdict_unknown` and nothing runs; a failing undo freezes the patient and the next proposal is denied `frozen` |
+| `healing/edges_test.exs` (5) | A step no probe can take times out and rolls back; an executor crash leaves the treatment `interrupted`; treatments left mid-flight are interrupted at startup; approving something not waiting; no signing key, no signing |
 
 ### patient zero — 28 tests, 99% coverage
 
@@ -134,12 +142,16 @@ healer refuses plaintext to any other host). `HEALS_CI_NETWORK` and
 **Go** (each module): `gofmt`, `go vet`, `go test -race`, then
 `govulncheck -mode=binary` on every binary and test binary the module builds.
 Binary mode because govulncheck's source mode can't load Go 1.27 code yet.
+It earns its place: on 11 Dec 2026 it flagged new standard-library and
+`golang.org/x/net` advisories (GO-2026-7038/7039/7051/7052, HTTP/2 and
+`mime/multipart`) the day they appeared; the modules moved to the Go 1.27.5
+toolchain and `x/net` 0.64.0.
 
 **Supply chain of CI itself:** every action is pinned to a full commit SHA.
 
 **Coverage exclusions:** generated code only (`Heals.V1.*` from the probe
 protocol, `Opentelemetry.Proto.*` from the vendored OTLP schema) and test
-support modules. Generated code is also excluded from formatting.
+support modules (`Healer.DataCase`, `Healer.TestPKI`, `Healer.TestRemedies`). Generated code is also excluded from formatting.
 
 ## Before a release: live checks
 
@@ -157,6 +169,7 @@ changelog. Done so far:
 | ML-DSA-87 PKI end to end | OpenSSL, the Go operator and a BEAM probe connect to the healer with ML-DSA-87 certificates on both sides; the operator's certificate claiming a patient it isn't allowed gets `not_authorized`. Found: Go reads only seed-only ML-DSA keys |
 | Postgres with TLS 1.3 only | The healer connects with TLS 1.3, AES-256-GCM, P-384 |
 | Official OpenTelemetry Go exporter | Protobuf with gzip, error span becomes an incident with hex trace id |
+| **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
 
 ## Known gaps
 
@@ -166,8 +179,12 @@ changelog. Done so far:
 - **OTLP/gRPC isn't served**, only OTLP/HTTP.
 - **Generic exception types group too much.** Go's `*errors.errorString`
   puts unrelated errors of one service into one incident.
-- **Treatment results aren't acknowledged yet**; that comes with the executor
-  (Phase 2), along with tests for treatments end to end.
+- **A treatment result sent while the link is down is lost.** The healer
+  treats the step as unanswered and rolls back; redelivering results is
+  planned. Probe-side undo data is in memory, so a probe restart loses it.
+- **Health contracts are the built-in v0 only** (crash or give-up in the
+  window); configurable contracts (OPA/Rego) and latency/error-rate vitals
+  are planned.
 - **Kubernetes tests use a fake clientset**; the real-cluster check is manual.
 - **No load or soak tests yet**, and no fuzzing of the protobuf decoders;
   both are planned before the healer runs anywhere shared.

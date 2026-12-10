@@ -28,7 +28,8 @@ treatments unless a probe explicitly allows it for legacy use.
 | Where | Algorithm today | Status | Next |
 |---|---|---|---|
 | Probe link (healer ↔ BEAM probe, heal-k8s) | TLS 1.3, hybrid ML-KEM-1024 key exchange, AES-256-GCM, ML-DSA-87 or P-384 certs | **Done** | — |
-| Treatment signing (healer → probes) | ML-DSA-87 (default), ECDSA P-384 | **Done** in the protocol and conformance vectors | Signing service in the healer (Phase 2) |
+| Treatment signing (healer → probes) | ML-DSA-87 (default), ECDSA P-384 | **Done**: the healer signs every treatment step (`Healer.Healing.Signer`, key file from `HEALS_SIGNING_KEY`, mode 0600); probes pin public key files (`HealProtocol.Keys`) and refuse anything else | Key rotation with overlapping keys; keys in an HSM or KMS |
+| Intent log | SHA-384 hash chain | **Done** (`Healer.Healing.IntentLog`, `verify/0`) | Signed checkpoints with ML-DSA-87 |
 | Probe identity | X.509, SPIFFE URI SANs, dev CA on P-384 or ML-DSA-87 (`HEALS_CERT_ALG=mldsa87`) | **Done** (dev CA); fails closed: under TLS a stream without a readable certificate reports for no one | Bring-your-own CA (cert-manager, SPIRE, Vault PKI) |
 | HTTP ingest (Alertmanager, OTLP) | HTTPS with the same profile (`HEALS_INGEST_TLS_CERT/KEY`), bearer token; plaintext only on loopback, the healer refuses to start otherwise | **Done** | mTLS for senders that support it |
 | Healer ↔ Postgres | Verified TLS (`HEALS_DB_CA`, TLS 1.3, AES-256-GCM) for any non-loopback host; the healer refuses to start otherwise | **Done** | Client certificates for the database |
@@ -36,14 +37,14 @@ treatments unless a probe explicitly allows it for legacy use.
 | Signal ids, nonces | `:crypto.strong_rand_bytes`, Go `crypto/rand` | OK | none |
 | Release signing (planned) | not built | — | ML-DSA-87 or LMS for software signing (CNSA 2.0) |
 | Licence files (planned) | not built | — | ML-DSA-87 |
-| Audit log hash chain (planned) | not built | — | SHA-384, signed checkpoints with ML-DSA-87 |
+| Audit log for other events (planned) | not built | — | Same chain as the intent log, signed checkpoints with ML-DSA-87 |
 
 ## Runtimes
 
 - **Erlang/OTP 28.5.0.10 or later** (or 27.3.4.21, 29.2), linked against
   OpenSSL 3.5: `secp384r1mlkem1024` and `mlkem1024` TLS groups; `:mldsa87`
   for signatures and TLS 1.3 certificates.
-- **Go 1.27**: `tls.SecP384r1MLKEM1024`; `crypto/mldsa`; ML-DSA in
+- **Go 1.27** (toolchain pinned at 1.27.5): `tls.SecP384r1MLKEM1024`; `crypto/mldsa`; ML-DSA in
   `crypto/x509` and `crypto/tls`. Go reads only **seed-only** ML-DSA private
   keys (`openssl genpkey ... -provparam ml-dsa.output_formats=seed-only`).
 - **OpenSSL 3.5+** to issue ML-DSA certificates.

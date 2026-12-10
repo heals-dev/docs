@@ -35,12 +35,20 @@ kind, each show up as one incident with the right fingerprint.
 First, before the healer sends any treatment:
 
 - ✅ **mTLS** between probes and healer; the patient comes from the probe's certificate; TLS 1.3 with hybrid post-quantum key exchange; ML-DSA-87 treatment signatures (ADR-0010)
-- ✅ **Delivery acknowledgements** for signal batches (protocol 1.2); treatment results get theirs with the executor
+- ✅ **Delivery acknowledgements** for signal batches (protocol 1.2)
 - ✅ OTLP **protobuf** ingest, with bounded gzip (OTLP/gRPC later, if exporters need it)
 
 Then:
 
-- Health contracts and verdicts; executor with intent log; verification; rollback; policy gate
+- ✅ **Health contracts v0**: the built-in contract and verdicts (unknown without a probe, degraded after a crash or a supervisor giving up)
+- ✅ **Executor with a hash-chained intent log** (SHA-384), intent written before every step, ML-DSA-87-signed steps
+- ✅ **Verification**: a settle window, then the verdict over failures since the fix
+- ✅ **Rollback** of reversible steps, newest first; `rollback_failed` and `interrupted` freeze the patient
+- ✅ **Policy gate**: verdict, offered remedies, frozen, budgets, flapping, autonomy modes, kill switch
+- ✅ **Runbooks as data**; probe executor with the eight admission checks. **Demo done:** patient zero heals a crash loop by itself (`tools/dev/heal-demo.sh`)
+- Configurable health contracts (OPA/Rego) with vitals: latency, error rate, mailbox growth
+- Approvals in a console (today: `Healer.Healing.approve/1`)
+- Treatment results redelivered after a reconnect (today a lost result counts as no answer and rolls back)
 - Better grouping for generic exception types (Go's `*errors.errorString` would put unrelated errors in one incident)
 - Kubernetes remedies: roll back a rollout, restart, scale, isolate with a NetworkPolicy, revert a ConfigMap
 - OpenFeature flag remedy

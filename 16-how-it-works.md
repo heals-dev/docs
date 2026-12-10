@@ -1,8 +1,9 @@
 # 16 — How heals works, end to end
 
-This walks through what is **built today** (app commit `341f4b4`, protocol
+This walks through what is **built today** (app commit `6f3c84e`, protocol
 1.2), from the moment something goes wrong in a patient to the incident row
-in the healer's database and the questions the healer can ask back. Paths are
+in the healer's database, the questions the healer can ask back, and the
+signed, verified fix it applies. Paths are
 in `heals-dev/app`. Where something is planned rather than built, it says so.
 
 The design behind it: [02-architecture.md](02-architecture.md). The wire
@@ -220,7 +221,7 @@ returns (stream HealerMessage)`.
 | `SignalBatch` (signals, dropped, batch id) | `BatchAck` (batch id, accepted, rejected, retry) |
 | `Heartbeat` | `Heartbeat` |
 | `QueryResult` | `Query` (read-only question) |
-| `TreatmentResult` (Phase 2) | `TreatmentRequest` with a `SignedEnvelope` (Phase 2) |
+| `TreatmentResult` (section 8) | `TreatmentRequest` with a `SignedEnvelope` (section 8) |
 | | `Refusal` (reason, detail) |
 
 The healer's side is `Healer.ProbeLink.Server`, which drives
@@ -335,15 +336,203 @@ with every published security fix (28.5.0.10, 27.3.4.21, 29.2). The healer
 refuses to start below it (`HEALS_ALLOW_VULNERABLE_OTP=1` overrides); probes
 warn.
 
-## 8. Remedies (built locally, not yet driven by the healer)
+## 8. Healing: from incident to verified fix
 
-`HealCore.Remedy` is the behaviour: `describe/0` (name, level 0–4, domain
-app/infra/ops, reversibility, blast radius), `validate/1`, `apply/1`,
-`rollback/1`. `HealProbe.Remedies` is the allow-list fixed at start; nothing
-outside it can run. Built: `HealProbe.Remedy.RestartChild` (forward-only,
-level 1) and patient zero's `QuarantineMessage` (reversible, level 2). Today
-they run only through `HealProbe.run/2`; the healer doesn't send treatments
-yet.
+Built in app commit `6f3c84e`. The whole loop is deterministic: runbooks,
+a policy gate and signed steps. No model is involved.
+
+```
+incident opened/updated ──telemetry──► Healer.Healing
+                                         │ busy? (treatment running for the patient,
+                                         │        or this incident within the cooldown)
+                                         ▼
+                                  Runbooks.match ── none ──► nothing
+                                         │ plan (steps)
+                                         ▼
+                                  Policy.decide ──► treatment row + "proposed" in intent log
+                                         │
+              deny ◄─────────────────────┼──────────► approve / suggest ── approve/1 ──┐
+                                         │ auto                                        │
+                                         ▼                                             │
+                                  Healing.Executor ◄───────────────────────────────────┘
+                                         │ per step: intent → sign → send → await
+                                         ▼
+                                  probe: HealProbe.Executor (8 checks) → remedy → TreatmentResult
+                                         │
+                                         ▼
+                          settle window → Health.verdict(since: applied_at)
+                                   healthy ─► kept        otherwise ─► rollback
+```
+
+### 8a. Remedies
+
+`HealCore.Remedy` is the behaviour: `describe/0` returns name, level 0–4,
+domain (app/infra/ops), reversibility and blast radius. The other callbacks
+are `validate/1`, `apply/1` (returns undo data) and `rollback/1`.
+`HealProbe.Remedies` is the allow-list, fixed when the probe starts; nothing
+outside it can run. Built remedies:
+
+- `HealProbe.Remedy.RestartChild`: forward-only, level 1.
+- Patient zero's `QuarantineMessage`: reversible, level 2.
+
+Params from the healer arrive as JSON: string keys, and numbers as floats
+(`2` arrives as `2.0`). A remedy turns names into atoms only with
+`String.to_existing_atom/1`, so a treatment can never create an atom.
+
+### 8b. Health verdict (`Healer.Healing.Health`)
+
+The built-in contract, version 0:
+
+| Condition | Verdict |
+|---|---|
+| No probe connected for the patient | `:unknown` (never act) |
+| A `crash` or `supervisor_gave_up` signal in the window (60 s) | `:degraded` |
+| Otherwise | `:healthy` |
+
+The window goes by when a failure **occurred** (`occurred_at`), not when it
+arrived. So a crash from just before a fix that lands in the next batch
+doesn't count against the fix. `since:` narrows the window, which is how a
+treatment is verified.
+
+### 8c. Runbooks (`Healer.Healing.Runbooks`)
+
+Data in `config :healer, :runbooks`. Each runbook has:
+
+- a name, a patient (or `:any`), and a signal kind;
+- an optional source and subject;
+- a reason;
+- steps (remedy plus params).
+
+Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`.
+The first match wins. Patient zero's runbook: when
+`PatientZero.Orders.Supervisor` gives up, run `quarantine_message`, then
+`restart_child` of that supervisor under `PatientZero.Supervisor`.
+
+### 8d. Policy gate (`Healer.Healing.Policy`, pure)
+
+Checked in order; the first that applies decides:
+
+1. Healer kill switch on → the patient is treated as `observe`.
+2. No signing key → deny `no_signing_key`.
+3. Verdict not `:degraded` → deny `verdict_<verdict>`.
+4. A step names a remedy no connected probe offers → deny.
+5. Patient frozen (`rollback_failed` or `interrupted`) → deny `frozen`.
+6. Too many treatments for the patient in 10 min (3) → `budget`. The same
+   fingerprint treated again (2) → `flapping`.
+7. Autonomy, by the treatment's level (its highest step) and whether every
+   step can be undone. Levels and reversibility come from the probe's own
+   descriptors, never from the runbook.
+
+| Mode | L0–L1 | L2 | L3 reversible | L3 irreversible | L4 |
+|---|---|---|---|---|---|
+| observe | auto | suggest | suggest | suggest | deny |
+| assist (default) | auto | auto | approve | approve | approve |
+| autopilot | auto | auto | auto | approve | approve |
+
+Each decision is stored with the treatment in the `treatments` table, and as
+`proposed` in the intent log. `auto` starts an executor at once. `approve` and
+`suggest` wait for `Healer.Healing.approve/1`.
+
+### 8e. Executor (`Healer.Healing.Executor`, one process per treatment)
+
+```
+approved ─► applying ─► verifying ─┬─► kept
+               │                    └─► rolling_back ─┬─► rolled_back
+               └─ step failed ───────────►            └─► rollback_failed (freeze)
+crash or healer restart mid-flight ─► interrupted (freeze)
+```
+
+For each step, in order:
+
+1. Write `apply_intent` to the intent log, with the step and whether it can
+   be undone, **before** sending anything.
+2. Build a `TreatmentStep`: 16-byte random nonce, expiry equal to the step
+   deadline (15 s). Sign it with the healer's ML-DSA-87 key
+   (`Healer.Healing.Signer`).
+3. Send it as a `TreatmentRequest` on the stream of a connected probe of the
+   patient that offers the remedy. With no such probe, log `not_sent` and let
+   the deadline expire.
+4. Wait for the `TreatmentResult`. The session hands it over only if it comes
+   from that patient's probe (`Healer.TreatmentRegistry`).
+   - `APPLIED`: record the `undo_ref` and go on.
+   - `REJECTED`, `FAILED` or no answer: roll back.
+
+After the last step comes the settle window (30 s). Then
+`Health.verdict(since: applied_at)`: `:healthy` keeps the treatment, anything
+else rolls it back.
+
+**Rollback** undoes the applied steps newest first, sending `ACTION_ROLLBACK`
+with each step's `undo_ref` (step index 1000 + i). Forward-only steps can't be
+undone; they are logged as `cannot_undo` and skipped. If any undo fails, the
+treatment ends `rollback_failed` and the patient is **frozen**: the gate allows
+nothing more until a human looks.
+
+An executor that crashes ends its treatment `interrupted`. At startup the
+healer marks any treatment a previous run left mid-flight (`approved`,
+`applying`, `verifying`, `rolling_back`) as `interrupted` too. Both freeze the
+patient, because nobody knows what state the probe is in.
+
+### 8f. Probe executor (`HealProbe.Executor`)
+
+Every `TreatmentRequest` runs `HealProtocol.Admission` in its fixed order. The
+first failure answers `REJECTED` with that reason, and nothing runs:
+
+1. bad signature (against the pinned keys, algorithm must match);
+2. another patient;
+3. expired (30 s skew);
+4. replayed nonce;
+5. remedy not registered here;
+6. local kill switch on (`HealProbe.kill_switch/1`);
+7. over the local rate limit (`:max_treatments_per_minute`, default 6);
+8. the remedy's own validation. For a rollback, the `undo_ref` must name a step
+   this probe applied with the same remedy.
+
+Then the step runs, in its own process with a deadline (`:run_timeout_ms`,
+default 10 s). A remedy that raises or hangs is a `FAILED` result, and the
+probe carries on.
+
+An applied step's undo data stays in the probe, behind a random 32-hex-character
+`undo_ref`. The healer only ever sees the ref. Each `undo_ref` can be used once.
+
+Nonces are remembered until the step's expiry plus the skew. Steps run one at
+a time. The link forwards each request to the executor in a separate process,
+so reading from the healer never blocks. If the link is down when a step
+finishes, the result is logged, not sent.
+
+**Pinned keys:** `healer_keys: [paths]` are public key files
+(`HealProtocol.Keys`). Without them, every treatment is refused as
+`bad_signature`. A key file that can't be read stops the probe from starting.
+
+### 8g. Intent log (`Healer.Healing.IntentLog`)
+
+The `intent_log` table is append-only, with one writer process. Each entry is
+`seq, treatment_id, event, data, at, prev_hash, hash`, where
+`hash = SHA-384(prev_hash ‖ canonical JSON of [seq, treatment, event, data with sorted keys, at])`
+and the first `prev_hash` is 48 zero bytes. `verify/0` re-walks the chain and
+names the first entry that doesn't hold, so an edit, removal or reordering
+shows.
+
+The events are:
+
+- planning: `proposed`, `approved`;
+- each step: `apply_intent`, `applied`, `step_failed`, `not_sent`;
+- verifying: `verifying`, `kept`, `not_healthy`;
+- rolling back: `rollback_intent`, `undone`, `undo_failed`, `cannot_undo`,
+  `rolled_back`, `rollback_failed`, `interrupted`.
+
+### 8h. Keys (`HealProtocol.Keys`)
+
+Small JSON files:
+
+- **Private** (mode 0600, healer only): `key_id`, `algorithm`, `public`,
+  `private`.
+- **Public** (what probes pin): `key_id`, `algorithm`, `public`.
+
+ML-DSA-87 by default. In dev the healer creates
+`tools/dev/keys/healer.key.json` and `healer.pub.json` on first start (the
+folder is git-ignored); patient zero pins the public file when it exists.
+
+Try it: `tools/dev/healer.sh`, then `tools/dev/heal-demo.sh`.
 
 ## 9. Configuration
 
@@ -361,21 +550,32 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_INGEST_TOKEN` | Bearer token for ingest |
 | `HEALS_ALLOW_VULNERABLE_OTP=1` | Run on an OTP below the floor (logged) |
 | `HEALS_DB_PORT` | Dev/test database port (default 5433) |
+| `HEALS_SIGNING_KEY` | Private treatment signing key file; without it the healer sees but can't act |
+| `HEALS_AUTONOMY` | `observe`, `assist` (default) or `autopilot` |
+| `HEALS_KILL_SWITCH=1` | Every patient drops to `observe` |
 
 Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
 timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
+
+Healing (`config :healer, :healing`): verdict window 60 s, settle window 30 s,
+step deadline 15 s, cooldown 60 s per incident, budgets 3 per patient and 2
+per fingerprint in 10 min, per-patient `modes`, and `enabled` (off in tests
+unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 
 ## 10. Built and planned
 
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
-| Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Health contracts and verdicts |
-| Probe protocol 1.2 with delivery acknowledgements | Treatment results acknowledged (with the executor) |
-| mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | Executor with intent log, verification, rollback, policy gate |
-| Triage, one process per incident, dedupe, resume, quiet close | Kubernetes and flag remedies |
+| Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Configurable health contracts (OPA/Rego) |
+| Probe protocol 1.2 with delivery acknowledgements | Treatment results redelivered after a reconnect |
+| mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | Kubernetes and flag remedies |
+| Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, not only `approve/1` |
 | Read-only introspection | Go, Python, Rust SDKs; agents (Phase 3) |
-| Signed-treatment format and admission checks, cross-language vectors | Durable spooling of unacknowledged batches |
+| Healing: runbooks, policy gate, signed steps, settle-window verification, rollback, freeze, hash-chained intent log | Durable spooling of unacknowledged batches |
+| Probe executor with the 8 admission checks, undo refs, kill switch, rate limit | |
 
-Known limits: unacknowledged batches are in memory only; OTLP/gRPC isn't
+Known limits: unacknowledged batches and probe-side undo data are in memory
+only (a probe restart loses them); a treatment result sent while the link is
+down is lost, and the healer treats the step as unanswered; OTLP/gRPC isn't
 served; Go's generic `*errors.errorString` exception type groups unrelated
 errors into one incident. See [06-roadmap.md](06-roadmap.md).
