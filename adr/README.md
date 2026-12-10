@@ -14,3 +14,4 @@ Format: short context → decision → consequences. Status is one of
 | [0007](0007-probes-packs-and-domain-tags.md) | Probes and packs by target; app, infra, ops as tags | Proposed |
 | [0008](0008-any-stack-kubernetes-first.md) | Heal any stack; Kubernetes first, SDKs early | Proposed |
 | [0009](0009-heals-name-and-repos.md) | The heals name, the heals-dev org, one repo per part | Proposed |
+| [0010](0010-cryptography-profile.md) | Cryptography profile: TLS 1.3, hybrid post-quantum, ML-DSA-87 | Proposed |

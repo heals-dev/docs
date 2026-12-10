@@ -34,7 +34,7 @@ kind, each show up as one incident with the right fingerprint.
 
 First, before the healer sends any treatment:
 
-- **mTLS** between probes and healer; the patient comes from the probe's certificate
+- ✅ **mTLS** between probes and healer; the patient comes from the probe's certificate; TLS 1.3 with hybrid post-quantum key exchange; ML-DSA-87 treatment signatures (ADR-0010)
 - **Delivery acknowledgements** for signal batches and treatment results (protocol 1.1)
 - OTLP **protobuf** ingest (JSON works today)
 

@@ -55,7 +55,9 @@ probe ◄►Heartbeat──────────► healer        every 15 s;
   their string form (`"Elixir.PatientZero.Worker"`).
 
 **TreatmentRequest**: a `SignedEnvelope` around a `TreatmentStep`
-- envelope: `payload` (the serialized step), `key_id`, `signature` (Ed25519)
+- envelope: `payload` (the serialized step), `key_id`, `signature`, `algorithm`
+  (`ml-dsa-87` default, `ecdsa-p384-sha384`; `ed25519` only if a probe allows it;
+  must match the pinned key's algorithm; added in 1.1)
 - step: `treatment_id`, `step_index`, `patient`, `action` (APPLY or ROLLBACK),
   `remedy`, `params`, `undo_ref` (for rollback), `issued_at`, `expires_at`, `nonce`
 
@@ -70,7 +72,7 @@ In this order. Any failure returns REJECTED with the reason and runs nothing.
 
 | Check | Reason on failure |
 |---|---|
-| Signature valid, from a pinned healer key | `BAD_SIGNATURE` |
+| Signature valid, from a pinned healer key, with that key's algorithm | `BAD_SIGNATURE` |
 | `patient` is this probe's patient | `PATIENT_MISMATCH` |
 | Not past `expires_at` (clock skew allowed: 30 s) | `EXPIRED` |
 | `nonce` not seen before its expiry | `REPLAY` |
@@ -86,7 +88,10 @@ the app allows.
 ## Identity and transport
 
 - mTLS both ways. The probe's client certificate names its patient
-  (SPIFFE-style, for example `spiffe://heals/patient/checkout`).
+  (`spiffe://heals.dev/patient/checkout`) or, for multi-patient probes,
+  itself (`spiffe://heals.dev/probe/k8s`; allowed patients are healer config).
+- TLS profile (`15-cryptography.md`): TLS 1.3 only, AES-256-GCM/SHA-384,
+  key exchange P-384 + ML-KEM-1024 hybrid first, P-384 certificates.
 - Treatment signing keys are separate from TLS keys, so an in-cluster
   **relay** can forward streams without being able to forge treatments.
 - Local BEAM development may use distributed Erlang, carrying the same message structs.
@@ -119,14 +124,13 @@ asked.
 - **Signals are delivered at most once.** A batch sent just as a stream dies
   is not resent. Planned fix: the healer acknowledges batches and the probe
   keeps them until acknowledged.
-- **No transport authentication yet.** Phase 1 links are plaintext to a
-  local healer, and the patient comes from `Hello`. With mTLS it comes from
-  the probe's certificate.
+- **Plaintext only on loopback.** Without TLS the patient comes from `Hello`,
+  and the healer refuses to bind anywhere but loopback.
 
 ## Versioning
 
-- Package `heals.v1`. Within v1, changes only add fields; receivers ignore
-  unknown fields.
+- Package `heals.v1`, protocol version **1.1** (1.1 added `SignedEnvelope.algorithm`).
+  Within v1, changes only add fields; receivers ignore unknown fields.
 - `Hello` carries the version; the healer refuses a major version it doesn't
   speak, with a clear error.
 - One conformance suite in `protocol/` checks every probe and SDK.
@@ -138,5 +142,5 @@ asked.
 | `protocol/heals/v1/probe.proto` | The schema |
 | `protocol/gen.sh` | Regenerates Go (`protocol/gen/go`) and Elixir (`libs/heal_protocol/lib/heals`) code |
 | `libs/heal_protocol` | Elixir: conversions, Ed25519 signing, admission checks |
-| `protocol/conformance/vectors.json` | Shared vectors: fingerprints and 13 admission cases, from a public test key |
+| `protocol/conformance/vectors.json` | Shared vectors: fingerprints and 17 admission cases with ML-DSA-87, ECDSA P-384 and Ed25519 keys |
 | `protocol/conformance/*_test.go` | Go reads the same vectors |
