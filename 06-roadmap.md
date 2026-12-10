@@ -81,3 +81,7 @@ a poison message in payments is quarantined through the Python SDK.
 
 - Linux host agent; deploy-tool, IaC, secrets and supply-chain packs; cross-service correlation
 - Pack format (manifest, signature, versioning) before the first pack ships (ADR-0007)
+- **Performance, load and stress testing**, and from it the system requirements for releases. Not next, and not started.
+  - Depends on: the SDKs (Go, Python, Rust), and complex, production-level sample apps built on them.
+  - Then: simulations and load and stress tests against those apps, run on a rented Linux machine, never on a developer's laptop, so the dev environment isn't stressed.
+  - While the tests run, CPU and memory are recorded; the data becomes graphs, and the results become a compatibility and system requirements list (OS, RAM, CPU) published with each release.
