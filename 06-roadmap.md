@@ -17,7 +17,7 @@ dependency, mailbox leak, `quarantine_message`), `tools/ci.sh`, GitHub CI with
 actions pinned by SHA, toolchain pinned in `.tool-versions`. A human plays the
 healer: the crash loop heals with `quarantine_message` + `restart_child`.
 
-## Phase 1 — See, on any stack
+## Phase 1 — See, on any stack (complete)
 
 - ✅ `apps/healer`: gRPC ProbeLink endpoint, sessions, triage by fingerprint, one process per incident, Postgres
 - ✅ Probe protocol v1 in `protocol/` (protobuf), per `14-protocol.md`: schema, Go and Elixir code, signing, admission checks, cross-language vectors
@@ -25,12 +25,20 @@ healer: the crash loop heals with `quarantine_message` + `restart_child`.
 - ✅ BEAM probe collector: crashes, supervisors giving up, telemetry rules → signals, streamed to the healer
 - ✅ `probes/heal_k8s` (Go): pods and deployments → crash, OOM, start failure, readiness and stuck-rollout signals; first non-BEAM demo on kind
 - ✅ OpenTelemetry (OTLP/HTTP JSON logs and traces) and Alertmanager webhook ingest
-- Read-only introspection on the BEAM probe
+- ✅ Read-only introspection on the BEAM probe: `vm`, `top_processes`, `process_info`, `supervision_tree` (`Healer.Introspect`)
 
 **Demo:** a crash loop in patient zero, and a CrashLoopBackOff in a Go service on
 kind, each show up as one incident with the right fingerprint.
 
 ## Phase 2 — Act: reflexes, runbooks, rollback
+
+First, before the healer sends any treatment:
+
+- **mTLS** between probes and healer; the patient comes from the probe's certificate
+- **Delivery acknowledgements** for signal batches and treatment results (protocol 1.1)
+- OTLP **protobuf** ingest (JSON works today)
+
+Then:
 
 - Health contracts and verdicts; executor with intent log; verification; rollback; policy gate
 - Kubernetes remedies: roll back a rollout, restart, scale, isolate with a NetworkPolicy, revert a ConfigMap

@@ -100,6 +100,20 @@ the app allows.
   its verdict becomes `unknown` and nothing is applied.
 - Reconnects use exponential backoff with jitter.
 
+## Queries a BEAM probe answers
+
+| Query | Args | Answers |
+|---|---|---|
+| `vm` | none | OTP release, uptime, process/port/atom counts and limits, memory |
+| `top_processes` | `by`: `memory`, `message_queue_len` or `reductions`; `limit` 1-50 | the top processes |
+| `process_info` | `name`: a registered name | counters for that process |
+| `supervision_tree` | `supervisor`: a registered name; `depth` 1-4 | its children, nested |
+
+Never returned: process state, messages or the process dictionary. Names are
+matched against existing atoms only. At most 4 queries run at once, each with
+a 2 s limit. The healer only accepts an answer on a session of the patient it
+asked.
+
 ## Known limits (v1 draft)
 
 - **Signals are delivered at most once.** A batch sent just as a stream dies
