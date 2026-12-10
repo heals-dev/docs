@@ -107,6 +107,28 @@ the app allows.
   its verdict becomes `unknown` and nothing is applied.
 - Reconnects use exponential backoff with jitter.
 
+## Delivery acknowledgements (1.2)
+
+A healer that speaks 1.2 says so in `Welcome.protocol_version`. Then:
+
+1. Every `SignalBatch` carries a `batch_id`, a per-probe sequence number.
+2. The probe keeps each batch until the healer answers with a `BatchAck`.
+   The healer stores signals before it acknowledges, so an ack means they are
+   in its database.
+3. After a reconnect the probe sends every unacknowledged batch again, oldest
+   first, with the same id and signals. The healer ignores signals it already
+   has (by signal id), so a resend never counts twice.
+4. `BatchAck.retry` means a signal failed for a reason that may pass (its
+   incident was briefly unavailable); the probe sends the batch again at its
+   next heartbeat. Signals rejected for good (invalid, another patient's) are
+   acknowledged without retry: sending them again can't help.
+5. Unacknowledged batches are bounded (64 by default). Past that the oldest
+   is given up and its signals are reported in the next batch's `dropped`.
+
+A 1.1 healer leaves `protocol_version` empty: the probe then sends
+`batch_id` 0 and keeps nothing, as before. A 1.1 probe never sets
+`batch_id`, and the healer doesn't acknowledge it.
+
 ## Queries a BEAM probe answers
 
 | Query | Args | Answers |
@@ -123,15 +145,16 @@ asked.
 
 ## Known limits (v1 draft)
 
-- **Signals are delivered at most once.** A batch sent just as a stream dies
-  is not resent. Planned fix: the healer acknowledges batches and the probe
-  keeps them until acknowledged.
+- **Unacknowledged batches live in memory.** A restart of the probe's host
+  (the patient, or heal-k8s) loses them; delivery is at least once across
+  connection drops and healer restarts, not across probe restarts.
 - **Plaintext only on loopback.** Without TLS the patient comes from `Hello`,
   and the healer refuses to bind anywhere but loopback.
 
 ## Versioning
 
-- Package `heals.v1`, protocol version **1.1** (1.1 added `SignedEnvelope.algorithm`).
+- Package `heals.v1`, protocol version **1.2** (1.1 added `SignedEnvelope.algorithm`;
+  1.2 added `SignalBatch.batch_id`, `BatchAck` and `Welcome.protocol_version`).
   Within v1, changes only add fields; receivers ignore unknown fields.
 - `Hello` carries the version; the healer refuses a major version it doesn't
   speak, with a clear error.
