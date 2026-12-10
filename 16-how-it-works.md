@@ -1,0 +1,381 @@
+# 16 — How heals works, end to end
+
+This walks through what is **built today** (app commit `341f4b4`, protocol
+1.2), from the moment something goes wrong in a patient to the incident row
+in the healer's database and the questions the healer can ask back. Paths are
+in `heals-dev/app`. Where something is planned rather than built, it says so.
+
+The design behind it: [02-architecture.md](02-architecture.md). The wire
+contract: [14-protocol.md](14-protocol.md). The cryptography:
+[15-cryptography.md](15-cryptography.md). How all of it is tested:
+[17-testing.md](17-testing.md).
+
+## The picture
+
+```
+ patient app (BEAM)              Kubernetes                  any app with OTel / Prometheus
+ ┌──────────────────────┐        ┌──────────────────────┐    ┌────────────────────────────┐
+ │ HealProbe            │        │ heal-k8s (Go)        │    │ OTel SDK exporter          │
+ │  LoggerHandler ─┐    │        │  watch (informers)   │    │ Alertmanager webhook       │
+ │  TelemetryRules ┤    │        │  detect (pure diff)  │    └─────────────┬──────────────┘
+ │        Collector◄┘   │        │  link.Manager:       │                  │ HTTP(S) :7480
+ │        Link ─────────┼──┐     │   one Link/patient ──┼──┐               │ OTLP protobuf/JSON, gzip
+ │  Queries ◄───────────┼┐ │     └──────────────────────┘  │               │
+ └──────────────────────┘│ │  gRPC ProbeLink, mTLS :7443   │               │
+                         │ └──────────────┬────────────────┘               │
+                         │                ▼                                ▼
+                         │    ┌────────────────────────────────────────────────────┐
+                         │    │ healer                                             │
+                         └────┤  ProbeLink.Server ─► Session (one per stream)      │
+                    Query     │      identity from cert ─► Triage ◄── Ingest.Router│
+                              │                             │                      │
+                              │      IncidentRegistry ─► Incident.Case (1/incident)│
+                              │                             │                      │
+                              │                        Postgres (incidents,        │
+                              │                         signal_events)             │
+                              └────────────────────────────────────────────────────┘
+```
+
+Every arrow into the healer carries **signals**. Every signal goes through the
+same triage, whatever its source or language.
+
+## 1. The signal
+
+`libs/heal_core/lib/heal_core/signal.ex` (`HealCore.Signal`), and on the wire
+`heals.v1.Signal`.
+
+| Field | Meaning |
+|---|---|
+| `id` | 128 random bits, hex. A redelivery carries the same id. |
+| `patient` | The app being healed: a name, not a host. |
+| `kind` | `crash`, `supervisor_gave_up`, `telemetry`, `log`, `vital`, `drift`, `security` |
+| `source` | What reported or failed: a child id, `deployment/checkout`, an alert name, a service |
+| `subject` | Optional: which part (`container/app`, a supervisor, an exception type) |
+| `severity` | `debug` < `info` < `warning` < `error` < `critical` |
+| `at`, `data` | When, and a small map of scalar facts |
+
+The **fingerprint** says *what kind of problem* this is, not which occurrence:
+
+```
+fingerprint = first 16 hex chars of sha256(patient ␟ kind ␟ source ␟ subject)
+              (␟ is the byte 0x1F; a missing subject is the empty string)
+```
+
+It is computed the same way in Elixir (`Signal.fingerprint/1`) and Go
+(`protocol/fingerprint/fingerprint.go`), and the conformance vectors pin it.
+Two crashes of the same worker share a fingerprint, so they become one
+incident.
+
+## 2. Where signals come from
+
+### 2a. BEAM probe (Elixir, in-process)
+
+`libs/heal_probe`. A patient adds one child to its supervision tree:
+
+```elixir
+{HealProbe,
+ patient: "payments",
+ healer: "healer.internal:7443",
+ tls: [certfile: "...", keyfile: "...", cacertfile: "..."],
+ remedies: [HealProbe.Remedy.RestartChild],
+ telemetry: [%{event: [:payments, :charge], when: &match?(%{result: :timeout}, &2), severity: :warning}]}
+```
+
+`HealProbe.Supervisor` starts, in order: the remedy allow-list
+(`Remedies`), then, if a patient is given, the `Collector`, the `Link` (if a
+healer is given) and `Hooks`. On start it checks the Erlang/OTP version
+(`HealProtocol.Runtime`) and logs a warning if the release lacks a published
+security fix; it never stops the app.
+
+**Crashes and give-ups.** `Hooks` installs `HealProbe.LoggerHandler`, an
+Erlang `:logger` handler. Elixir normally drops OTP's SASL reports (the one
+that says a supervisor gave up), so the handler turns them on and adds a
+filter that hides them from the console again: the app's logs look exactly as
+before. `HealProbe.Signals.from_log_event/2` maps:
+
+| OTP report | Signal |
+|---|---|
+| `{:supervisor, :child_terminated}` | `crash`; source = child id, subject = supervisor |
+| `{:supervisor, :shutdown}` with `:reached_max_restart_intensity` | `supervisor_gave_up`, critical; source = supervisor |
+
+A temporary child (a Task, say) that was killed or shut down on purpose is
+not a crash. Only a short form of the reason leaves the app: crash reports
+also carry process state and the last message, and those are never read.
+
+**Telemetry.** `HealProbe.TelemetryRules` attaches one handler per rule. The
+rule's `when/2` decides whether an event is a symptom; matching events become
+`telemetry` signals with only scalar measurements and metadata.
+
+**Buffering.** `HealProbe.Collector` holds signals in a bounded queue
+(`max_buffer` 1000, `batch_size` 100, `flush_ms` 500). When full it drops the
+oldest and counts it; the count goes out as `SignalBatch.dropped`. A batch the
+link can't take stays in the buffer.
+
+**The link.** `HealProbe.Link` dials out (the app opens no port), sends
+`Hello`, waits for `Welcome`, then sends batches and heartbeats. A separate
+reader process forwards the healer's replies. On any failure it reconnects
+with exponential backoff and jitter (0.5 s to 30 s); a `Refusal` backs off to
+the maximum. With `tls:` it uses mutual TLS with the heals profile.
+
+**Delivery (protocol 1.2).** If `Welcome.protocol_version` is set, the healer
+acknowledges batches. Then each batch gets a `batch_id` and stays in
+`pending` until its `BatchAck`:
+
+```
+probe                                    healer
+  │ SignalBatch{batch_id: 7, signals}  ─►  │ store each signal (Triage)
+  │                                       │
+  │ ◄─  BatchAck{batch_id: 7, accepted, rejected, retry: false}
+  │ drop 7 from pending
+  ...  stream dies before the ack  ...
+  │ (reconnect) Hello ─►  ◄─ Welcome
+  │ SignalBatch{batch_id: 8, same signals}  ─►  stored once (signal id)
+```
+
+Pending is bounded (`max_pending`, 64). Past it the oldest batch is given up
+and its signals are counted as dropped. `retry: true` means a signal failed
+for a reason that may pass; the batch goes again at the next heartbeat.
+`HealProbe.Link.status/0` reports `status`, `session_id`, `acks` and
+`pending`. Pending batches live in memory: a restart of the app loses them.
+
+### 2b. Kubernetes operator (Go)
+
+`probes/heal_k8s`, binary `heal-k8s`. It watches; it never changes anything
+in the cluster.
+
+- **Opt-in by label.** Only objects labelled `heals.dev/patient: <name>` count
+  (`internal/detect`). Pods are filtered by the label on the server side;
+  deployments may carry it only on their pod template, so they are filtered
+  in `detect`.
+- **Watch.** `internal/watch` runs informers for pods and deployments and
+  passes every old/new pair to `detect`.
+- **Detect** is pure: it compares the object before and after a change.
+
+| Change | Signal |
+|---|---|
+| A container's restart count went up | `crash`, subject `container/<name>`, reason from the last termination (`OOMKilled` adds `oom: true`, exit code) |
+| First sight of a container in `CrashLoopBackOff` | `crash` (past restarts are never replayed) |
+| Entering `ImagePullBackOff`, `ErrImagePull`, `CreateContainerConfigError`, `InvalidImageName` | `vital`, error, once on entry |
+| A running pod loses readiness | `vital`, subject `readiness`, warning |
+| A rollout hits `ProgressDeadlineExceeded` | `vital`, source `deployment/<name>`, subject `rollout` |
+
+The source is the pod's stable owner (`deployment/checkout`, not the pod), so
+every replica's problem shares one fingerprint. `internal/signal` turns a
+symptom into a wire signal (namespace and reason travel in `data`).
+
+- **Links.** The protocol gives each stream exactly one patient, so
+  `internal/link.Manager` opens one `Link` per patient on its first symptom.
+  Each link has its own bounded buffer (1000), flush (500 ms), backoff,
+  heartbeat and the same 1.2 delivery rules as the BEAM probe
+  (`MaxPending` 64). The operator's certificate names it
+  (`spiffe://heals.dev/probe/k8s`) and the healer decides which patients it
+  may speak for.
+- **Flags.** `--healer`, `--kubeconfig`, `--namespace`, `--tls-cert`,
+  `--tls-key`, `--tls-ca`, `--tls-server-name`, `-v`. The three TLS files go
+  together: a partial set is a startup error, never a silent plaintext link.
+
+### 2c. HTTP ingest (no probe at all)
+
+`apps/healer/lib/healer/ingest/`. For apps that already export telemetry or
+alerts. Default `127.0.0.1:7480`.
+
+| Route | Accepts | Becomes |
+|---|---|---|
+| `POST /ingest/alertmanager` | Alertmanager webhook v4 (JSON) | One signal per **firing** alert labelled `heals_patient`; source = `alertname`; `heals_subject`, `heals_kind` optional; id = alert fingerprint + start time, so re-sends are stored once |
+| `POST /v1/logs` | OTLP/HTTP, protobuf or JSON | Log records with severity ERROR or above → `log` (FATAL → critical) |
+| `POST /v1/traces` | OTLP/HTTP, protobuf or JSON | Spans with status ERROR → `telemetry`; subject = exception type, else span name |
+| `GET /healthz` | | `ok` |
+
+For OTLP the patient is the resource attribute `heals.patient`, else
+`service.name`. Bodies and messages are cut to 200 characters; attributes are
+not copied, since they often carry request data.
+
+**Protobuf and JSON share one set of rules.** `Ingest.OTLPProto` decodes
+protobuf with messages generated from the vendored opentelemetry-proto
+v1.12.0 (`protocol/third_party/opentelemetry-proto`), converts it to the OTLP
+JSON shape (camelCase, enum numbers, 64-bit times as strings, ids as hex),
+and hands it to `Ingest.OTLP`. Protobuf requests get the OTLP export
+response, with `partial_success` when signals could not be stored; JSON
+requests get `{"accepted", "rejected", "skipped"}`.
+
+**Body limits** (`Ingest.Body`): 4 MB on the wire; with
+`Content-Encoding: gzip` inflating stops at 16 MB (a gzip bomb gets 413), and
+a truncated stream is refused. Other encodings get 415. OTLP/gRPC (port 4317)
+isn't served.
+
+**Access.** Without TLS, ingest only starts on loopback
+(`Ingest.Transport`). With `HEALS_INGEST_TLS_CERT/KEY` it serves HTTPS with
+the heals TLS profile. With `HEALS_INGEST_TOKEN` every request but
+`/healthz` needs `Authorization: Bearer <token>` (compared in constant time).
+
+## 3. The probe link (gRPC)
+
+`protocol/heals/v1/probe.proto`, package `heals.v1`, protocol **1.2**. One
+bidirectional stream per probe: `ProbeLink.Connect(stream ProbeMessage)
+returns (stream HealerMessage)`.
+
+| Probe → healer | Healer → probe |
+|---|---|
+| `Hello` (patient, probe kind and version, protocol version, remedies, queries) | `Welcome` (session id, max batch, heartbeat seconds, protocol version) |
+| `SignalBatch` (signals, dropped, batch id) | `BatchAck` (batch id, accepted, rejected, retry) |
+| `Heartbeat` | `Heartbeat` |
+| `QueryResult` | `Query` (read-only question) |
+| `TreatmentResult` (Phase 2) | `TreatmentRequest` with a `SignedEnvelope` (Phase 2) |
+| | `Refusal` (reason, detail) |
+
+The healer's side is `Healer.ProbeLink.Server`, which drives
+`Healer.ProbeLink.Session`, a pure state machine: `handle(message, session)`
+returns the replies and whether to keep the stream open.
+
+```
+awaiting_hello ──Hello ok──► ready ──SignalBatch──► store, maybe BatchAck
+      │                        │──Heartbeat──► Heartbeat
+      │                        │──QueryResult──► to the waiting caller
+      └──anything else──► Refusal, close      └──second Hello──► Refusal, close
+```
+
+Hello is refused for: a different major protocol version
+(`unsupported_protocol_version`), no patient, a remedy descriptor that
+doesn't validate, or a patient the certificate doesn't allow
+(`not_authorized`). In a batch: signals over the advertised maximum (500) are
+cut and counted; a signal naming another patient is dropped; one bad signal
+never stops the rest or the session.
+
+## 4. Identity: who may report for whom
+
+`Healer.ProbeLink.Identity`. With TLS on, the healer requires a client
+certificate signed by its CA (`verify_peer`, `fail_if_no_peer_cert`), and
+reads a SPIFFE URI from its subject alternative names:
+
+| Certificate URI | Identity | May report for |
+|---|---|---|
+| `spiffe://heals.dev/patient/payments` | one patient | `payments` only |
+| `spiffe://heals.dev/probe/k8s` | a multi-patient probe | what `HEALS_MULTI_PATIENT_PROBES` says (`k8s:*`, or `k8s:checkout,payments`); default nothing |
+| another trust domain, other URI, no SAN | unknown | no one |
+
+Under TLS, a stream whose certificate can't be read is `unknown` (fail
+closed). Without TLS (loopback only) the patient in `Hello` is trusted; that
+mode exists for local development.
+
+## 5. Triage and incidents
+
+`Healer.Triage.ingest/1` is the one door for every signal (probe or HTTP):
+
+1. Key = `{patient, fingerprint}`.
+2. Look up the incident process in `Healer.IncidentRegistry`; if there is
+   none, start `Healer.Incident.Case` under `Healer.IncidentSupervisor`.
+   Concurrent first signals still make exactly one incident.
+3. Call `Case.record/2` (timeout 5 s). If the process died between lookup and
+   call, look again, up to 3 times; then `incident_unavailable`.
+
+`Healer.Incident.Case` is **one process per open incident**, the only writer
+for its row, so updates never race. It:
+
+- resumes the open incident from Postgres on start (a crash or restart loses
+  nothing), or creates it;
+- stores each signal in `signal_events` with
+  `on_conflict: :nothing` on `(patient, signal_id)`: a redelivered signal is
+  ignored, which is what makes probe resends safe;
+- raises severity only upward and moves `last_seen_at` only forward;
+- closes itself after `quiet_after_ms` (5 min) with no new signals;
+- emits `[:healer, :incident, :opened | :updated | :closed]` telemetry.
+
+On startup a task closes incidents that went quiet while the healer was down
+(`Incidents.close_stale/1`).
+
+Tables (`priv/repo/migrations`): `incidents` (unique on patient +
+fingerprint for open incidents; status, counts, first/last seen) and
+`signal_events` (unique on patient + signal id).
+
+## 6. Asking back: introspection
+
+`Healer.Introspect.query(patient, name, args)` sends a `Query` down the
+probe's stream and waits for the `QueryResult` (default 5 s).
+`Healer.Introspect.probes/0` lists connected probes and what they offer. A
+BEAM probe answers (`HealProbe.Queries`):
+
+| Query | Answers |
+|---|---|
+| `vm` | OTP release, uptime, process/port/atom counts and limits, memory |
+| `top_processes` (`by`: memory, message_queue_len, reductions; `limit` ≤ 50) | the top processes, with the value they were ranked by |
+| `process_info` (`name`) | counters for one registered process |
+| `supervision_tree` (`supervisor`, `depth` ≤ 4) | children, nested |
+
+Never returned: process state, messages, the process dictionary. Names are
+matched against existing atoms only. At most 4 queries run at once, 2 s each,
+in separate processes. The healer only accepts an answer on a session of the
+patient it asked.
+
+## 7. Cryptography in practice
+
+`libs/heal_protocol/lib/heal_protocol/tls.ex` is the one TLS profile, used by
+the probe link, BEAM probes, HTTP ingest and the database connection, and
+mirrored in Go (`probes/heal_k8s/internal/link/tls.go`):
+
+- TLS 1.3 only; cipher suite `TLS_AES_256_GCM_SHA384` only.
+- Key exchange `secp384r1mlkem1024` (P-384 + ML-KEM-1024 hybrid) first, then
+  `secp384r1`.
+- Certificate signatures: ML-DSA-87 first, then ECDSA P-384/SHA-384, RSA-PSS
+  SHA-384. Go needs seed-only ML-DSA private keys.
+
+**Plaintext only on loopback**, everywhere: the probe link, HTTP ingest, and
+Postgres (`Healer.Repo` requires `HEALS_DB_CA` and verified TLS for any other
+host). The healer refuses to start otherwise.
+
+**Treatment signatures** (protocol built, executor planned):
+`HealProtocol.Envelope` signs and verifies `TreatmentStep`s with ML-DSA-87
+(default), ECDSA P-384 (interim) or Ed25519 (refused unless allowed). A probe
+pins each healer key with its algorithm, and an envelope must name the same
+one. `HealProtocol.Admission` runs the checks in a fixed order, first failure
+wins: `bad_signature`, `patient_mismatch`, `expired` (30 s skew), `replay`,
+`unknown_remedy`, `kill_switch`, `rate_limited`, `invalid_params`.
+
+**OTP floor.** `HealProtocol.Runtime` knows the oldest patch per release line
+with every published security fix (28.5.0.10, 27.3.4.21, 29.2). The healer
+refuses to start below it (`HEALS_ALLOW_VULNERABLE_OTP=1` overrides); probes
+warn.
+
+## 8. Remedies (built locally, not yet driven by the healer)
+
+`HealCore.Remedy` is the behaviour: `describe/0` (name, level 0–4, domain
+app/infra/ops, reversibility, blast radius), `validate/1`, `apply/1`,
+`rollback/1`. `HealProbe.Remedies` is the allow-list fixed at start; nothing
+outside it can run. Built: `HealProbe.Remedy.RestartChild` (forward-only,
+level 1) and patient zero's `QuarantineMessage` (reversible, level 2). Today
+they run only through `HealProbe.run/2`; the healer doesn't send treatments
+yet.
+
+## 9. Configuration
+
+Healer environment (`apps/healer/config/runtime.exs`):
+
+| Variable | Effect |
+|---|---|
+| `DATABASE_URL` | Production database |
+| `HEALS_DB_CA` | CA for the database; required for any non-loopback host |
+| `HEALS_TLS_CERT`, `HEALS_TLS_KEY`, `HEALS_TLS_CA` | Mutual TLS on the probe link |
+| `HEALS_PROBE_LINK_IP`, `HEALS_PROBE_LINK_PORT` | Probe link address (default 127.0.0.1:7443) |
+| `HEALS_MULTI_PATIENT_PROBES` | `k8s:*` or `k8s:a,b;other:*` |
+| `HEALS_INGEST_TLS_CERT`, `HEALS_INGEST_TLS_KEY` | HTTPS for ingest |
+| `HEALS_INGEST_IP`, `HEALS_INGEST_PORT` | Ingest address (default 127.0.0.1:7480) |
+| `HEALS_INGEST_TOKEN` | Bearer token for ingest |
+| `HEALS_ALLOW_VULNERABLE_OTP=1` | Run on an OTP below the floor (logged) |
+| `HEALS_DB_PORT` | Dev/test database port (default 5433) |
+
+Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
+timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
+
+## 10. Built and planned
+
+| Built (Phase 0–1, start of 2) | Planned |
+|---|---|
+| Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Health contracts and verdicts |
+| Probe protocol 1.2 with delivery acknowledgements | Treatment results acknowledged (with the executor) |
+| mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | Executor with intent log, verification, rollback, policy gate |
+| Triage, one process per incident, dedupe, resume, quiet close | Kubernetes and flag remedies |
+| Read-only introspection | Go, Python, Rust SDKs; agents (Phase 3) |
+| Signed-treatment format and admission checks, cross-language vectors | Durable spooling of unacknowledged batches |
+
+Known limits: unacknowledged batches are in memory only; OTLP/gRPC isn't
+served; Go's generic `*errors.errorString` exception type groups unrelated
+errors into one incident. See [06-roadmap.md](06-roadmap.md).

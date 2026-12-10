@@ -24,8 +24,10 @@ workspace folder (ADR-0009).
 | [11-rollback.md](11-rollback.md) | Rollback: intent log, granularities, state machine, what can be undone |
 | [12-evals.md](12-evals.md) | Measuring heals and agent response quality: metrics, methods, gates |
 | [13-any-stack.md](13-any-stack.md) | Healing apps in any language: Kubernetes, OpenTelemetry, flags, SDKs, polyglot playground |
-| [14-protocol.md](14-protocol.md) | The language-neutral probe protocol (v1 draft) |
+| [14-protocol.md](14-protocol.md) | The language-neutral probe protocol (1.2: delivery acknowledgements) |
 | [15-cryptography.md](15-cryptography.md) | Crypto inventory and profile: TLS 1.3, hybrid post-quantum, ML-DSA-87 (NSA PP-26-4956) |
+| [16-how-it-works.md](16-how-it-works.md) | How the built system works end to end: signals, probes in Elixir and Go, HTTP ingest, the probe link, identity, triage, introspection, configuration |
+| [17-testing.md](17-testing.md) | What we test and how: principles, every suite, CI, live checks before a release, known gaps |
 | [adr/](adr/) | Architecture Decision Records |
 | [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact. Update it when docs change. |
 

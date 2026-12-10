@@ -40,6 +40,7 @@ flowchart LR
   mTLS with a narrow, versioned protocol, because a shared Erlang cookie means
   full remote code execution. See [09-security-model.md](09-security-model.md).
   The same protocol serves every probe and SDK: [14-protocol.md](14-protocol.md).
+  What is built today, module by module: [16-how-it-works.md](16-how-it-works.md).
 
 A "local mode" can run both in one node for dev and tests.
 

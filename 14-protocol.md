@@ -160,12 +160,16 @@ asked.
   speak, with a clear error.
 - One conformance suite in `protocol/` checks every probe and SDK.
 
+How each message is handled in the healer, the BEAM probe and the Go
+operator: [16-how-it-works.md](16-how-it-works.md). How it's tested:
+[17-testing.md](17-testing.md).
+
 ## In the repository
 
 | Path | What |
 |---|---|
 | `protocol/heals/v1/probe.proto` | The schema |
-| `protocol/gen.sh` | Regenerates Go (`protocol/gen/go`) and Elixir (`libs/heal_protocol/lib/heals`) code |
-| `libs/heal_protocol` | Elixir: conversions, Ed25519 signing, admission checks |
+| `protocol/gen.sh` | Regenerates Go (`protocol/gen/go`) and Elixir (`libs/heal_protocol/lib/heals`) code, and the healer's OTLP messages from `protocol/third_party/opentelemetry-proto` |
+| `libs/heal_protocol` | Elixir: conversions, ML-DSA-87 / ECDSA P-384 / Ed25519 signing, admission checks, the TLS profile, the OTP floor |
 | `protocol/conformance/vectors.json` | Shared vectors: fingerprints and 17 admission cases with ML-DSA-87, ECDSA P-384 and Ed25519 keys |
 | `protocol/conformance/*_test.go` | Go reads the same vectors |
