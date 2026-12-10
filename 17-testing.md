@@ -174,6 +174,14 @@ changelog. Done so far:
 | **heal-k8s acts** (kind) | `checkout` deployed a crashing revision (`FAULT=crash`, revision 2). The healer proposed runbook `checkout/crash_loop_after_deploy`; `rollback_rollout` was applied 33 ms later (the Kubernetes update took 6 ms); the healthy pod was back within 8 s; kept after the 10 s grace and 30 s settle window. The cluster was deleted afterwards |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
 
+### The Go SDK, live
+
+`tools/dev/sdk-demo.sh`: checkout with its payment gateway down reports each
+failure through the Go SDK. The healer matched `checkout/payment_gateway_down`,
+and `open_circuit` was applied 16 ms after the proposal, checked and run by the
+SDK. Every order succeeded from then on, and the treatment was kept after the
+10 s grace and 30 s settle window.
+
 ## Known gaps
 
 - **Unacknowledged batches live in memory.** Delivery survives dropped

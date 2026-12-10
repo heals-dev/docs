@@ -53,7 +53,7 @@ Then:
 - ✅ **Kubernetes remedies**: roll back a rollout, scale, restart, each scoped to the patient's label; heal-k8s runs signed steps through the Go admission library (`protocol/admission`). **Demo done:** a bad deploy of checkout rolled back by itself on kind and verified
 - Kubernetes remedies still to come: isolate with a NetworkPolicy, revert a ConfigMap
 - ✅ OpenFeature flag remedy: `set_flag` in heal-k8s, for flagd ConfigMaps (reversible, scoped to the patient); not yet run against a live flagd
-- **SDKs v0: Go, Python and Rust** (vitals and remedies, dial-out, signature checks), with the conformance suite. Go: ✅ preview in `sdk/go` (remedies, signals, acks, signed treatments, kill switch); not yet wired into the polyglot checkout example. Before Python and Rust: extract the shared probe link into a public `protocol/probelink` package (today heal-k8s and the Go SDK each carry a copy).
+- **SDKs v0: Go, Python and Rust** (vitals and remedies, dial-out, signature checks), with the conformance suite. Go: ✅ done in `sdk/go` (remedies, signals, acks, signed treatments, kill switch), on the shared `protocol/probelink`, and used by the polyglot checkout example (`tools/dev/sdk-demo.sh`: a failing payment gateway healed by `open_circuit`). Python and Rust next, on the same protocol and conformance vectors.
 - `examples/polyglot-shop` on kind: checkout (Go), payments (Python), notifications (TypeScript), plus patient zero
 
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
