@@ -24,7 +24,7 @@ healer: the crash loop heals with `quarantine_message` + `restart_child`.
 - `apps/healer`: protocol endpoint, ingest, triage, one process per incident, incidents stored
 - ✅ BEAM probe collector: crashes, supervisors giving up, telemetry rules → signals, streamed to the healer
 - ✅ `probes/heal_k8s` (Go): pods and deployments → crash, OOM, start failure, readiness and stuck-rollout signals; first non-BEAM demo on kind
-- OpenTelemetry and Alertmanager ingest
+- ✅ OpenTelemetry (OTLP/HTTP JSON logs and traces) and Alertmanager webhook ingest
 - Read-only introspection on the BEAM probe
 
 **Demo:** a crash loop in patient zero, and a CrashLoopBackOff in a Go service on
