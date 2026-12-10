@@ -1,4 +1,21 @@
-# 04 — Monorepo layout
+# 04 — Repositories and layout
+
+## Repositories (ADR-0009)
+
+Each part has its own repository under `github.com/heals-dev`. Locally they sit
+side by side in one workspace folder, which is not a repository itself:
+
+```
+afaik/            workspace
+├── app/          heals-dev/app       the code (below)
+├── docs/         heals-dev/docs      design docs, ADRs, atlas
+├── homepage/     heals-dev/homepage  the website
+└── sdk-go/ ...   later, one repo per SDK
+```
+
+## Inside `app`
+
+The rest of this document describes the `app` repository.
 
 ## Proposal: "poncho" style, not an umbrella
 
@@ -12,7 +29,7 @@ exactly the shared fate we are designing against. Ponchos keep each project
 independently buildable and releasable.
 
 ```
-heals/
+app/
 ├── docs/                      ← you are here
 │   └── adr/
 ├── libs/

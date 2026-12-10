@@ -1,8 +1,12 @@
-# heals — design docs
+# heals: design docs
 
 **heals** is a platform for building applications that detect,
 diagnose and repair their own faults, with AI agents as part of the healing loop
 and the BEAM (Elixir/OTP) as the runtime.
+
+This repository is `heals-dev/docs`. The code is in `heals-dev/app` and the
+website in `heals-dev/homepage`; locally all three sit side by side in one
+workspace folder (ADR-0009).
 
 | Doc | What it covers |
 |-----|----------------|
@@ -22,7 +26,7 @@ and the BEAM (Elixir/OTP) as the runtime.
 | [13-any-stack.md](13-any-stack.md) | Healing apps in any language: Kubernetes, OpenTelemetry, flags, SDKs, polyglot playground |
 | [14-protocol.md](14-protocol.md) | The language-neutral probe protocol (v1 draft) |
 | [adr/](adr/) | Architecture Decision Records |
-| [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact (heals atlas, slug `93f16646-7cd3-4423-919e-a0febb032966`). Update it when docs change. |
+| [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact. Update it when docs change. |
 
 Status: **draft / brainstorming**. Everything here is open to change; decisions
 become final only when they land as an ADR with status `Accepted`.
