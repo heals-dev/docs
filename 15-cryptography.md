@@ -65,8 +65,11 @@ The floor is the release with the fixes published 24 November and
 | [GHSA-jg9p-6p65-g6mj](https://github.com/erlang/otp/security/advisories/GHSA-jg9p-6p65-g6mj) | `{packet, 4}` length wrap exposes VM memory | Socket code with huge packet sizes |
 | [GHSA-r7pf-rpq8-5pf4](https://github.com/erlang/otp/security/advisories/GHSA-r7pf-rpq8-5pf4), [GHSA-8575-6vgw-5v3c](https://github.com/erlang/otp/security/advisories/GHSA-8575-6vgw-5v3c) | `binary_to_term` can abort the VM | heals never decodes external terms from the network; still in the floor |
 
-CI installs the exact version in `.tool-versions` and scans every Go binary
-with `govulncheck`.
+CI runs the Elixir checks in a pinned image (`tools/ci-container.sh`: OTP
+28.5.0.10 linked against OpenSSL 3.5; the GitHub runner's OpenSSL 3.0 has no
+ML-KEM or ML-DSA), audits Elixir dependencies against the GitHub advisory
+database (`mix deps.audit`) and retired packages (`mix hex.audit`), and scans
+every Go binary with `govulncheck`.
 - Cross-language check: ML-DSA-87 signatures made by Erlang verify in Go's
   `crypto/mldsa` (`protocol/conformance`).
 
