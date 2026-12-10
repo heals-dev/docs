@@ -91,7 +91,9 @@ the app allows.
   (`spiffe://heals.dev/patient/checkout`) or, for multi-patient probes,
   itself (`spiffe://heals.dev/probe/k8s`; allowed patients are healer config).
 - TLS profile (`15-cryptography.md`): TLS 1.3 only, AES-256-GCM/SHA-384,
-  key exchange P-384 + ML-KEM-1024 hybrid first, P-384 certificates.
+  key exchange P-384 + ML-KEM-1024 hybrid first, ML-DSA-87 or P-384
+  certificates. Under TLS a stream without a readable certificate reports for
+  no one.
 - Treatment signing keys are separate from TLS keys, so an in-cluster
   **relay** can forward streams without being able to forge treatments.
 - Local BEAM development may use distributed Erlang, carrying the same message structs.

@@ -18,22 +18,33 @@ certificates, and Ed25519 for treatment signatures.
 ## Decision
 
 1. **Probe links: TLS 1.3 only**, cipher suite TLS_AES_256_GCM_SHA384 only,
-   key exchange `SecP384r1MLKEM1024` first then P-384, ECDSA P-384 / SHA-384
-   certificates. Defined once in `HealProtocol.TLS` and mirrored in heal-k8s.
+   key exchange `SecP384r1MLKEM1024` first then P-384, ML-DSA-87 certificates
+   preferred, ECDSA P-384 / SHA-384 accepted. Defined once in `HealProtocol.TLS` and mirrored in heal-k8s.
 2. **Treatment signatures are algorithm-agile** (protocol 1.1 adds
    `SignedEnvelope.algorithm`): ML-DSA-87 by default, ECDSA P-384/SHA-384 as
    the interim. Ed25519 only where a probe explicitly allows it. A pinned key
    carries its algorithm and the envelope must match it.
-3. **Plaintext probe links only on loopback**; the healer refuses to start
-   otherwise.
-4. A **crypto inventory** is kept in `15-cryptography.md` and updated with
+3. **Plaintext only on loopback**, for the probe link, HTTP ingest and the
+   database; the healer refuses to start otherwise. Under TLS, a probe without
+   a readable certificate reports for no one.
+4. **An OTP security floor**: the healer refuses to start on an Erlang/OTP
+   release that lacks a published security fix (`HealProtocol.Runtime`).
+5. A **crypto inventory** is kept in `15-cryptography.md` and updated with
    every new use of cryptography.
 
 ## Consequences
 
-- heals meets the advisory's TLS and signature actions on its own links today;
-  remaining gaps (HTTP ingest, database TLS, PQC certificates) are listed.
+- heals meets the advisory's TLS and signature actions on all its own links:
+  probe link, HTTP ingest and database, with ML-DSA-87 certificates available.
 - ML-DSA-87 signatures are 4.6 KB; acceptable for treatments, which are rare.
-- Requires Erlang/OTP linked with OpenSSL 3.5+ and Go 1.27+.
+- Requires Erlang/OTP 28.5.0.10+ (or 27.3.4.21, 29.2) linked with OpenSSL
+  3.5+, and Go 1.27+. Go reads only seed-only ML-DSA private keys.
 - Classical-only peers can still connect over P-384, but nothing below P-384,
   AES-256 or TLS 1.3.
+
+## Amendments
+
+- 2026-12-11: ML-DSA-87 certificates (OTP, Go and OpenSSL already supported
+  them; the earlier "waiting on TLS stacks" was not checked). TLS for HTTP
+  ingest and the database. The OTP security floor, after the Erlang/OTP
+  advisories of 24 November and 9 December 2026.

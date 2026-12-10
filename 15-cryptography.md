@@ -15,7 +15,7 @@ estate, not an exception in the customer's inventory.
 | TLS version | **TLS 1.3 only** | advisory §2 (1.2 only where 1.3 is impossible; both ends are ours) |
 | TLS key exchange | **P-384 + ML-KEM-1024 hybrid** (`SecP384r1MLKEM1024`, RFC 10024), then P-384 | advisory §2; CNSA 2.0 ML-KEM-1024; CNSA 1.0 P-384 |
 | TLS cipher suite | **TLS_AES_256_GCM_SHA384** only | CNSA AES-256, SHA-384 |
-| TLS certificates | ECDSA **P-384** with SHA-384 (RSA-3072 allowed) | advisory §3, CNSA 1.0 |
+| TLS certificates | **ML-DSA-87**, or ECDSA P-384 with SHA-384 (RSA-3072 allowed) while a PKI can't issue ML-DSA | advisory §3–4, CNSA 2.0; CNSA 1.0 |
 | Treatment signatures | **ML-DSA-87** by default; ECDSA P-384/SHA-384 interim | CNSA 2.0; CNSA 1.0 |
 | Probe identity | X.509 client certificates with a SPIFFE URI | — |
 
@@ -27,11 +27,11 @@ treatments unless a probe explicitly allows it for legacy use.
 
 | Where | Algorithm today | Status | Next |
 |---|---|---|---|
-| Probe link (healer ↔ BEAM probe, heal-k8s) | TLS 1.3, hybrid ML-KEM-1024 key exchange, AES-256-GCM, P-384 certs | **Done** | ML-DSA certificates when the TLS stacks support them (advisory §3–4) |
+| Probe link (healer ↔ BEAM probe, heal-k8s) | TLS 1.3, hybrid ML-KEM-1024 key exchange, AES-256-GCM, ML-DSA-87 or P-384 certs | **Done** | — |
 | Treatment signing (healer → probes) | ML-DSA-87 (default), ECDSA P-384 | **Done** in the protocol and conformance vectors | Signing service in the healer (Phase 2) |
-| Probe identity | X.509, SPIFFE URI SANs, dev CA on P-384 | **Done** (dev CA) | Bring-your-own CA (cert-manager, SPIRE, Vault PKI); PQC roots |
-| HTTP ingest (Alertmanager, OTLP) | Plaintext on loopback, optional bearer token | Gap | TLS 1.3 with the same profile before it binds off-loopback |
-| Healer ↔ Postgres | Plaintext on loopback (dev) | Gap | TLS 1.3 to the database in production |
+| Probe identity | X.509, SPIFFE URI SANs, dev CA on P-384 or ML-DSA-87 (`HEALS_CERT_ALG=mldsa87`) | **Done** (dev CA); fails closed: under TLS a stream without a readable certificate reports for no one | Bring-your-own CA (cert-manager, SPIRE, Vault PKI) |
+| HTTP ingest (Alertmanager, OTLP) | HTTPS with the same profile (`HEALS_INGEST_TLS_CERT/KEY`), bearer token; plaintext only on loopback, the healer refuses to start otherwise | **Done** | mTLS for senders that support it |
+| Healer ↔ Postgres | Verified TLS (`HEALS_DB_CA`, TLS 1.3, AES-256-GCM) for any non-loopback host; the healer refuses to start otherwise | **Done** | Client certificates for the database |
 | Signal fingerprints | SHA-256 | Not a security function (grouping only) | none needed |
 | Signal ids, nonces | `:crypto.strong_rand_bytes`, Go `crypto/rand` | OK | none |
 | Release signing (planned) | not built | — | ML-DSA-87 or LMS for software signing (CNSA 2.0) |
@@ -40,9 +40,33 @@ treatments unless a probe explicitly allows it for legacy use.
 
 ## Runtimes
 
-- **Erlang/OTP 28** linked against OpenSSL 3.5: `secp384r1mlkem1024` and
-  `mlkem1024` TLS groups; `:mldsa87` signatures.
-- **Go 1.27**: `tls.SecP384r1MLKEM1024`; `crypto/mldsa`.
+- **Erlang/OTP 28.5.0.10 or later** (or 27.3.4.21, 29.2), linked against
+  OpenSSL 3.5: `secp384r1mlkem1024` and `mlkem1024` TLS groups; `:mldsa87`
+  for signatures and TLS 1.3 certificates.
+- **Go 1.27**: `tls.SecP384r1MLKEM1024`; `crypto/mldsa`; ML-DSA in
+  `crypto/x509` and `crypto/tls`. Go reads only **seed-only** ML-DSA private
+  keys (`openssl genpkey ... -provparam ml-dsa.output_formats=seed-only`).
+- **OpenSSL 3.5+** to issue ML-DSA certificates.
+
+### The OTP security floor
+
+The healer refuses to start on an Erlang/OTP release that lacks a known
+security fix (`HealProtocol.Runtime`; override: `HEALS_ALLOW_VULNERABLE_OTP=1`).
+A BEAM probe only logs a warning: it runs inside someone else's app.
+The floor is the release with the fixes published 24 November and
+9 December 2026, among them:
+
+| Advisory | What | Why it matters to heals |
+|---|---|---|
+| [GHSA-7mff-v332-665j](https://github.com/erlang/otp/security/advisories/GHSA-7mff-v332-665j) (critical) | TLS 1.2 client completes a handshake without a server certificate | Not reachable through the probe link (TLS 1.3 only), but any TLS 1.2 client in the healer would be |
+| [GHSA-c27v-55x7-wfvf](https://github.com/erlang/otp/security/advisories/GHSA-c27v-55x7-wfvf) (critical) | Name constraints of a subordinate CA not enforced | For mTLS it's the only name-scoping control: relevant to bring-your-own CAs |
+| [GHSA-89j7-9chq-5cc9](https://github.com/erlang/otp/security/advisories/GHSA-89j7-9chq-5cc9) | Certificate signature algorithm read from an unsigned label | Lets an ML-DSA-44 certificate pass as ML-DSA-87: it would defeat the profile's ML-DSA-87 requirement |
+| [GHSA-2h93-86rm-vw2c](https://github.com/erlang/otp/security/advisories/GHSA-2h93-86rm-vw2c) | Unordered certificate chains cost quadratic CPU before any trust decision | Any client can load the healer's TLS listeners |
+| [GHSA-jg9p-6p65-g6mj](https://github.com/erlang/otp/security/advisories/GHSA-jg9p-6p65-g6mj) | `{packet, 4}` length wrap exposes VM memory | Socket code with huge packet sizes |
+| [GHSA-r7pf-rpq8-5pf4](https://github.com/erlang/otp/security/advisories/GHSA-r7pf-rpq8-5pf4), [GHSA-8575-6vgw-5v3c](https://github.com/erlang/otp/security/advisories/GHSA-8575-6vgw-5v3c) | `binary_to_term` can abort the VM | heals never decodes external terms from the network; still in the floor |
+
+CI installs the exact version in `.tool-versions` and scans every Go binary
+with `govulncheck`.
 - Cross-language check: ML-DSA-87 signatures made by Erlang verify in Go's
   `crypto/mldsa` (`protocol/conformance`).
 
@@ -50,14 +74,20 @@ treatments unless a probe explicitly allows it for legacy use.
 
 - Real TLS handshakes in the healer's tests: TLS 1.2, X25519/P-256-only and
   AES-128-only clients are refused; a hybrid-only client connects.
-- Go's test reads the negotiated group from the connection: `SecP384r1MLKEM1024`.
+- Go's test reads the negotiated group from the connection: `SecP384r1MLKEM1024`,
+  with P-384 and with ML-DSA-87 certificates on both sides.
+- ML-DSA-87 mutual TLS in Erlang (`HealProtocol.TLSTest`); a peer that only
+  allows ECDSA can't verify an ML-DSA certificate.
+- Checked live: the Go operator and a BEAM probe connect to the healer with
+  ML-DSA-87 certificates (hybrid group, AES-256-GCM); a certificate for
+  another patient is refused with `not_authorized`.
+- HTTP ingest and the database connection: handshake tests with the profile;
+  the database checked against a TLS 1.3-only Postgres.
 - Conformance vectors cover all three signature algorithms, Ed25519 refusal
   by default, and an envelope that claims a different algorithm than its key.
 
 ## Open
 
-- **ML-DSA certificates** for TLS (advisory §3–4) once Erlang's `ssl` and
-  Go's `crypto/tls` both support them; the protocol doesn't change.
 - **Crypto profile switch** for deployments that need classical-only TLS
   (P-384 without hybrid): already possible by group order; to be made a setting.
 - **Weak-crypto detection** in heals itself (advisory §6): heals could report
