@@ -24,7 +24,7 @@ healer: the crash loop heals with `quarantine_message` + `restart_child`.
 - `apps/healer`: protocol endpoint, ingest, triage, one process per incident, incidents stored
 - ✅ BEAM probe collector: crashes, supervisors giving up, telemetry rules → signals, streamed to the healer
 - ✅ `probes/heal_k8s` (Go): pods and deployments → crash, OOM, start failure, readiness and stuck-rollout signals; first non-BEAM demo on kind
-- ✅ OpenTelemetry (OTLP/HTTP JSON logs and traces) and Alertmanager webhook ingest
+- ✅ OpenTelemetry (OTLP/HTTP logs and traces) and Alertmanager webhook ingest
 - ✅ Read-only introspection on the BEAM probe: `vm`, `top_processes`, `process_info`, `supervision_tree` (`Healer.Introspect`)
 
 **Demo:** a crash loop in patient zero, and a CrashLoopBackOff in a Go service on
@@ -36,11 +36,12 @@ First, before the healer sends any treatment:
 
 - ✅ **mTLS** between probes and healer; the patient comes from the probe's certificate; TLS 1.3 with hybrid post-quantum key exchange; ML-DSA-87 treatment signatures (ADR-0010)
 - ✅ **Delivery acknowledgements** for signal batches (protocol 1.2); treatment results get theirs with the executor
-- OTLP **protobuf** ingest (JSON works today)
+- ✅ OTLP **protobuf** ingest, with bounded gzip (OTLP/gRPC later, if exporters need it)
 
 Then:
 
 - Health contracts and verdicts; executor with intent log; verification; rollback; policy gate
+- Better grouping for generic exception types (Go's `*errors.errorString` would put unrelated errors in one incident)
 - Kubernetes remedies: roll back a rollout, restart, scale, isolate with a NetworkPolicy, revert a ConfigMap
 - OpenFeature flag remedy
 - **SDKs v0: Go, Python and Rust** (vitals and remedies, dial-out, signature checks), with the conformance suite
