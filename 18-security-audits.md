@@ -324,7 +324,7 @@ run 6).
 | heal-k8s | low | One quorum vote table for all patients, so one patient's pods could evict another's votes | In progress: per patient |
 | heal-k8s | low | One owner-lookup budget for all patients | In progress: per patient, under the global cap |
 
-### Not changed
+## Facts for the operator
 
 Facts the audit could not decide from the code, for the operator: the
 deployed proxy in front of HTTP ingest, the database's own roles (the intent
