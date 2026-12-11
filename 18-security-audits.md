@@ -23,7 +23,8 @@ nothing. Only then is the code pushed.
 | 9 | 11 Dec 2026 | app `c9bbea4`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 5 findings; all fixed. No SDK findings |
 | 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); all fixed. No SDK findings |
 | 11 | 11 Dec 2026 | app `9661c6a`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
-| 12 | 11 Dec 2026 | after the run 11 fixes | in progress |
+| 12 | 11 Dec 2026 | app `464d838`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
+| 13 | 11 Dec 2026 | after the run 12 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -339,12 +340,28 @@ place, in linear time, and every Go link caps messages at 4 MiB.
 | healer | low | A runbook fired on signals from any sender for the patient | Runbooks name their `senders:`, by certificate principal; the default is the executor's kind |
 | healer | low | A treatment bound to any session that declared the remedy's name, so a patient's own probe could take a treatment meant for heal-k8s | Runbooks name their `executor:`; a treatment binds only to a session of that kind, judged by its certificate |
 
+## Run 12
+
+**What was audited.** The code with every run 11 fix merged: 23 units, the
+second check and the cross-unit pass. Two app findings were refuted as
+documented limits; the SDKs had none for the fourth run in a row.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | low | Ingest copied every label and attribute a sender gave into each stored signal | Stored signal data is capped where every path meets (`Triage.normalize`): 64 entries per map or list, 512 values, 16 KiB of JSON; what is cut is recorded under `_truncated`, which a sender can't fake. The fingerprint never reads data, so cutting can't split an incident |
+| healer | low | The same for signals from probes | Same fix |
+
+Found while fixing: an Alertmanager alert whose `fingerprint` wasn't a string
+crashed the request; such a fingerprint is now ignored.
+
 ## Facts for the operator
 
 Facts the audit could not decide from the code, for the operator: the
 deployed proxy in front of HTTP ingest, the database's own roles (the intent
 log is append-only by trigger, and an owner role can still drop a trigger),
-and where the intent log's head is anchored outside Postgres.
+and where the intent log's head is anchored outside Postgres. Stored signals
+are bounded per row and by rate, but nothing deletes old ones yet: plan a
+retention job for the `signals` table.
 
 ## Fix commits
 
@@ -556,3 +573,9 @@ characters.
 
 - `cff2c20a7f` heal_probe: wire-check a treatment payload before decoding it
 - `464d8380a4` Healing: a runbook names the probe that runs it and the senders that trigger it
+
+### Run 12
+
+**app**
+
+- `2ee1c17` Triage: cap stored signal data by entries, values and size
