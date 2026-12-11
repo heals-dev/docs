@@ -17,7 +17,8 @@ nothing. Only then is the code pushed.
 | 3 | 11 Dec 2026 | app `8e11625`, sdk-go `a03d019`, sdk-py `f3a1ab6`, sdk-rs `d480a7c` | 15 findings, 1 primitive; all fixed |
 | 4 | 11 Dec 2026 | app `96b8f3b`, sdk-go `1531c3d`, sdk-py `3df924c`, sdk-rs `e9eabcc` | 11 findings, 1 primitive; all fixed |
 | 5 | 11 Dec 2026 | app `c25e6da`, sdk-go `7cf2d3f`, sdk-py `3cb90b1`, sdk-rs `27c3324` | 7 findings, 1 primitive; all fixed |
-| 6 | 11 Dec 2026 | after the run 5 fixes | in progress |
+| 6 | 11 Dec 2026 | app `00ad193`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 2 findings, 1 primitive; all fixed. No SDK findings |
+| 7 | 11 Dec 2026 | after the run 6 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -227,6 +228,22 @@ findings.
 | healer | primitive | The per-sender session cap was checked, then registered, so concurrent Hellos could exceed it | A session registers first, then counts, and backs out if over |
 | Go | low | The 64 KiB signal limit applied only when sending, so the buffer held signals of any size while the healer was away | Checked when a signal is buffered, in every probe and SDK |
 | Python | low | Refusal text from the healer was logged unescaped (log forging) | Every string from the healer is logged escaped and cut to 200 characters, in every probe and SDK |
+
+## Run 6
+
+**What was audited.** The code with every run 5 fix merged: 23 units, the
+second check and the cross-unit pass. The three SDKs had no findings. One app
+finding was refuted: the failed-token table clears itself when 10,000
+addresses fill it, which only lets an attacker who already has those
+addresses start counting again. Two open questions were answered from the
+healer's code: it checks every patient a probe names against its certificate,
+and its treatment signing key signs only `TreatmentStep`s.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | The OTLP protobuf decoder merges a singular message field sent many times, which costs time quadratic in the repeats | A singular message field repeated in one message is refused before decoding |
+| healer | low | No total bound on the Hello data one sender's sessions keep | A Hello holds at most 64 KiB; a sender's sessions together at most 16 MiB (`max_hello_bytes_per_sender`); descriptors are stored once |
+| BEAM probe | primitive | While a delivery stalled, pushed signals piled up in the collector's mailbox | Past twice the buffer size, a push is dropped and counted |
 
 ### Not changed
 
