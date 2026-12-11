@@ -81,7 +81,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `runtime_test.exs` | The OTP floor per release line, including below-floor and unsupported lines |
 | `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
-### healer — 103 tests, 95% coverage
+### healer — 278 tests, 95.8% coverage (as of app commit `7148f0c`; the table lists the main suites)
 
 | File | Proves |
 |---|---|
@@ -97,6 +97,8 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `otp_floor_test.exs` | The healer refuses a vulnerable OTP unless overridden |
 | `healing/units_test.exs` (7) | The policy gate's guards in order and the whole autonomy table, the kill switch dropping to observe; runbook matching and param filling; the intent-log chain, and an edited entry breaking `verify/0` at that entry; verdicts unknown/degraded/healthy and `since` |
 | `healing/healing_test.exs` (6) | End to end over real gRPC with a real `HealProbe` and a pinned ML-DSA-87 key: a degraded patient is treated, verified healthy and kept; a relapse during the settle window rolls back every reversible step; a step the probe refuses rolls back the steps before it; level 3 waits for approval and runs once approved; no connected probe means `verdict_unknown` and nothing runs; a failing undo freezes the patient and the next proposal is denied `frozen` |
+| `learning/ladder_test.exs` (2) | Learning end to end over real gRPC with a real `HealProbe`: an incident no runbook treats; an operator's proposal waits for approval (`operator_proposed`), is approved and kept, and becomes a candidate with the exact trigger and scope; nothing becomes a runbook without a named human; after promotion the next identical incident is proposed by the learned runbook and still waits for approval (`learned_assist`) with advice from the first; its run goes to the runbook's record, not a new candidate; both reports are written; the intent log verifies. A treatment rolled back in its settle window never becomes a candidate |
+| `learning/learning_test.exs` (42) | **Candidates**: only kept (never rolled back, frozen, denied, unapproved or a runbook's own run); never when any sender of the incident is outside the treatment's senders, nor from signals alone, an overflow incident or steps not all applied; evidence and pending candidates capped; a promoted trigger takes no more. **Promotion**: `by` required and never `heals`; exact scope copied; config names never taken; rejected stays rejected; retired never matches; names keep only safe characters. **Learned runbooks**: exact match, config first, the cache (TTL, invalidation, a database that can't be read); demotion after 2 of 5; graduation off by default, after n kept in a row when on, never at level 3, forward-only or before the last change; config runbooks' records. **Gate**: `tighten` only ever turns auto into approve. **Operator proposals**: every input checked, a raising one doesn't take the healer down. **Scribe**: written once; update, delete and a second summary refused by the database; outcomes; a peer's backticks, newlines and pipes stay in one code span. **Similar**: tiers and scores, outcomes, advice wording, bounded by limit, window, scan and text size. **Server**: startup sweep, a bad event, disabled. **CLI and Mix task** |
 | `healing/edges_test.exs` (5) | A step no probe can take times out and rolls back; an executor crash leaves the treatment `interrupted`; treatments left mid-flight are interrupted at startup; approving something not waiting; no signing key, no signing |
 
 ### patient zero — 28 tests, 99% coverage
@@ -153,7 +155,8 @@ toolchain and `x/net` 0.64.0.
 
 **Coverage exclusions:** generated code only (`Heals.V1.*` from the probe
 protocol, `Opentelemetry.Proto.*` from the vendored OTLP schema) and test
-support modules (`Healer.DataCase`, `Healer.TestPKI`, `Healer.TestRemedies`). Generated code is also excluded from formatting.
+support modules (`Healer.DataCase`, `Healer.TestPKI`, `Healer.TestRemedies`,
+`Healer.LearningFixtures`). Generated code is also excluded from formatting.
 
 ## Before a release: live checks
 
@@ -172,7 +175,51 @@ changelog. Done so far:
 | Postgres with TLS 1.3 only | The healer connects with TLS 1.3, AES-256-GCM, P-384 |
 | Official OpenTelemetry Go exporter | Protobuf with gzip, error span becomes an incident with hex trace id |
 | **heal-k8s acts** (kind) | `checkout` deployed a crashing revision (`FAULT=crash`, revision 2). The healer proposed runbook `checkout/crash_loop_after_deploy`; `rollback_rollout` was applied 33 ms later (the Kubernetes update took 6 ms); the healthy pod was back within 8 s; kept after the 10 s grace and 30 s settle window. The cluster was deleted afterwards |
+| **Learning down the ladder** (`tools/dev/learning-demo.sh`) | An operator's approved, kept fix became a candidate, a human promoted it, and the next identical incident was proposed by the learned runbook, waited for approval and was kept; report and similar incidents printed by `mix healer.learning` (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
+
+### Learning down the ladder, live
+
+`tools/dev/learning-demo.sh` (app commit `7148f0c`), run on 11 Dec 2026
+against a real healer (its own database, `heals_learning_demo`, in the dev
+Postgres; healer started and stopped by the script; settle window shortened
+to 3 s and quiet period to 4 s for the demo). A demo patient's price cache
+goes stale and its probe reports crashes; no runbook treats it:
+
+```
+15:01:56  incident f3eb048c-… open: crash cache/prices "stale entries"
+15:01:58  treatments proposed by heals: 0
+15:01:58  == 2. alice proposes reset_cache, and approves it
+15:01:58  proposed eb80754d-…: decision approve (proposed by alice (operator_proposed))
+15:02:02  treatment eb80754d-…: kept
+15:02:02  == 3. heals records a runbook candidate; bob promotes it
+9395c4ca-…  pending  `learning_demo` `crash` `cache/prices` `stale entries`
+    steps: `reset_cache {}`; executor `patient`; senders `patient`; level 2; reversible true; kept 1x; evidence 1 incident(s)
+Promoted: learned/learning_demo/crash/8f5462729592 (assist), by bob.
+15:02:02  == 4. the cache goes stale again: the learned runbook proposes, and waits for approval
+15:02:02  incident f3a3f28f-…: runbook learned/learning_demo/crash/8f5462729592
+15:02:02  decision approve (Learned from 1 kept treatment(s); promoted by bob. (learned_assist))
+15:02:02  advice: a similar incident (f3eb048c, same fingerprint) was healed and kept last time
+15:02:06  treatment 1a4977f1-…: kept
+```
+
+Then, from a separate OS process, `mix healer.learning report` printed the
+second incident's report (outcome kept; timeline from first signal through
+proposed, approved by alice, applied, verifying, kept, closed; one signal from
+`loopback:learning_demo`; the treatment by runbook
+`learned/learning_demo/crash/8f5462729592`, decision approve
+`learned_assist`, verification healthy, the advice; intent log seq 9–14 with
+hashes; the first incident as similar, fingerprint, score 1.0, kept), and:
+
+```
+$ mix healer.learning similar f3a3f28f-…
+f3eb048c-…  fingerprint 1.0  kept  `learning_demo` `crash` `cache/prices` `stale entries`  first seen 2026-12-11T15:01:55.977769Z
+$ mix healer.learning runbooks
+learned/learning_demo/crash/8f5462729592  [learned, database, assist]  runs 1: kept 1, rolled back 0, failed 0, success 100%; last: kept
+```
+
+For the second incident the step was applied 14 ms after alice's approval.
+The script stopped the healer it started; no process was left running.
 
 ### The Go SDK, live
 
@@ -198,5 +245,8 @@ SDK. Every order succeeded from then on, and the treatment was kept after the
   are planned.
 - **Kubernetes tests use a fake clientset**; the real-cluster checks (signals
   and the rollback heal) are manual, on kind.
+- **Learning is tested at small scale.** Similar-incident lookup and the
+  Scribe are bounded by design (window, scan, limits, timeouts), but not yet
+  measured against a large incident history.
 - **No load or soak tests yet**, and no fuzzing of the protobuf decoders;
   both are planned before the healer runs anywhere shared.

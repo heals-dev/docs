@@ -612,7 +612,58 @@ the healer proposed it, `rollback_rollout` was applied (the Kubernetes update
 itself took 6 ms); the healthy pod was back within 8 s, and the treatment was
 kept after the 10 s grace and 30 s settle window.
 
-## 9. Configuration
+## 9. Learning down the ladder
+
+Built on branch `phase-4` (Phase 4). Deterministic: no model. Details,
+commands and the security rules: [19-learning.md](19-learning.md).
+
+```
+incident, no runbook ──► Healing.propose(incident, steps, by:) ──► gate ──► approve ──► kept
+                                                                                        │
+            treatment finished ──telemetry──► Learning.Server ──► Candidates.record ◄───┘
+                                                    │                  │ kept, approved by a human,
+                                                    │                  │ not a runbook's own run,
+                                                    │                  │ every sender trusted
+                                                    │                  ▼
+                                                    │          candidate ── promote(by:) ──► learned runbook (assist)
+                                                    │                                        │
+            incident closed ──telemetry─────────────┤                Runbooks.all/0: config first, then database
+                                                    ▼                                        │
+                                             Scribe.write ──► incident_reports   next identical incident ──► proposed,
+                                                                (immutable)      gate, then approve (learned_assist)
+```
+
+- **Operator proposals.** `Healer.Healing.propose/3` lets a human propose a
+  treatment for an open incident no runbook treats. It goes through the gate
+  like a runbook's and never runs on its own (`operator_proposed`).
+  `approve/2` records who approved. Treatments now carry `origin`
+  (`runbook` | `operator`), `proposed_by` and `advice`.
+- **Scribe.** When an incident closes (and nothing of it is in flight) a
+  report is written once: incident, signal counts by kind and sender, each
+  treatment's decision, steps, approvals, verdict, outcome and intent log
+  entries (seq and hash), and similar incidents. The database refuses
+  changes except setting `summary` once (for an agent later).
+  `Healer.Learning.report/1` renders it as Markdown.
+- **Candidates.** Only from a kept treatment a human approved, that no
+  runbook proposed, whose incident's every sender is one of its senders.
+  One per exact trigger, steps and scope; evidence capped.
+- **Learned runbooks.** Only a human promotes (`Healer.Learning.promote/2`,
+  `by:` required, written to the intent log). Stored in `runbooks`, matched
+  after the config runbooks, exactly (patient, kind, source, subject), with
+  the treatment's executor and senders. They start in `assist`:
+  `Policy.tighten/2` turns the gate's `auto` into `approve`
+  (`learned_assist`). Graduation to `auto` is opt-in (`auto_after`), never
+  for level 3+ or forward-only; two non-kept runs of the last five demote.
+- **Similar incidents.** `Healer.Learning.similar/2`: same fingerprint, then
+  same kind and source, then token similarity, bounded. Each proposal records
+  advice from it ("a similar incident ... was rolled back last time"); the
+  gate never reads it.
+- **Operator surface.** `mix healer.learning candidates | promote | reject |
+  retire | runbooks | report | similar`. The intent log takes a Postgres
+  advisory lock per append, so the Mix task can write next to a running
+  healer.
+
+## 10. Configuration
 
 Healer environment (`apps/healer/config/runtime.exs`):
 
@@ -641,7 +692,12 @@ step deadline 15 s, cooldown 60 s per incident, budgets 3 per patient and 2
 per fingerprint in 10 min, per-patient `modes`, and `enabled` (off in tests
 unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 
-## 10. Built and planned
+Learning (`config :healer, :learning`): `enabled`, `auto_after` (`nil`:
+learned runbooks never graduate), `demote_window` 5 and `demote_after` 2,
+`cache_ms` 5 s for database runbooks, `max_pending_per_patient` 20, and
+`similar` bounds (30 days, scan 500, minimum similarity 0.3, 2 s timeout).
+
+## 11. Built and planned
 
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
@@ -651,9 +707,10 @@ unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 | Probe protocol 1.2 with delivery acknowledgements | Treatment results redelivered after a reconnect |
 | mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |
 | Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, not only `approve/1` |
-| Read-only introspection | Go, Python, Rust SDKs; agents (Phase 3) |
+| Read-only introspection; Go, Python, Rust SDKs | Agents (Phase 3) |
 | Healing: runbooks, policy gate, signed steps, settle-window verification, rollback, freeze, hash-chained intent log | Durable spooling of unacknowledged batches |
 | Probe executor with the 8 admission checks, undo refs, kill switch, rate limit | |
+| Learning (Phase 4): operator proposals, Scribe reports, candidates promoted by a human, learned runbooks with records, similar incidents | Agent-written summaries and proposals (Phase 3) |
 
 Known limits: unacknowledged batches and probe-side undo data are in memory
 only (a probe restart loses them); a treatment result sent while the link is

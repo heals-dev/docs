@@ -158,7 +158,8 @@ Read-only, for the Diagnostician:
 - `metric(name, window)` / `telemetry_summary(event, window)`
 - `recent_changes(since)` — deploys, config, flags
 - `read_source(module)` — the source of a module, for reasoning about a stacktrace
-- `similar_incidents(text)` — knowledge base lookup
+- `similar_incidents(text)` — knowledge base lookup (built in Phase 4 as
+  `Healer.Learning.similar_incidents/2`: deterministic, bounded)
 
 Write tools do **not** exist for agents. The Planner outputs a treatment
 document that the Policy gate and Executor check and run.
@@ -171,6 +172,13 @@ document that the Policy gate and Executor check and run.
 - `diagnoses` — incident, hypothesis, evidence, confidence, agent, model, cost
 - `treatments` — incident, remedies[], verify, rollback, approved_by, outcome
 - `runbooks` — trigger (fingerprint/pattern), treatment template, origin (human | learned), success rate
+  (built in Phase 4: config runbooks plus a `runbooks` table for learned ones,
+  with executor, senders and state `assist | auto | retired`; the success
+  rate is computed from `treatments`. See [19-learning.md](19-learning.md))
+- `runbook_candidates` — kept, human-approved treatments that could become a
+  runbook: exact trigger, steps, scope, evidence, who decided
+- `incident_reports` — the Scribe's immutable post-incident report, with a
+  `summary` kept for an agent
 - `audit_log` — append-only, every action and every LLM call
 
 ## Console (optional, Phoenix LiveView)

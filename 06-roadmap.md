@@ -53,7 +53,7 @@ Then:
 - ✅ **Kubernetes remedies**: roll back a rollout, scale, restart, each scoped to the patient's label; heal-k8s runs signed steps through the Go admission library (`protocol/admission`). **Demo done:** a bad deploy of checkout rolled back by itself on kind and verified
 - Kubernetes remedies still to come: isolate with a NetworkPolicy, revert a ConfigMap
 - ✅ OpenFeature flag remedy: `set_flag` in heal-k8s, for flagd ConfigMaps (reversible, scoped to the patient); not yet run against a live flagd
-- **SDKs v0: Go, Python and Rust** (vitals and remedies, dial-out, signature checks), with the conformance suite. Go: ✅ done in `sdk/go` (remedies, signals, acks, signed treatments, kill switch), on the shared `protocol/probelink`, and used by the polyglot checkout example (`tools/dev/sdk-demo.sh`: a failing payment gateway healed by `open_circuit`). Python and Rust next, on the same protocol and conformance vectors.
+- ✅ **SDKs v0: Go, Python and Rust** (remedies, signals, acks, signed treatments, kill switch, dial-out with the heals TLS profile), each in its own repository (`heals-dev/sdk-go`, `sdk-py`, `sdk-rs`; ADR-0011) with the shared conformance vectors. The Go SDK drives the polyglot checkout example (`tools/dev/sdk-demo.sh`: a failing payment gateway healed by `open_circuit`).
 - `examples/polyglot-shop` on kind: checkout (Go), payments (Python), notifications (TypeScript), plus patient zero
 
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
@@ -65,9 +65,18 @@ a poison message in payments is quarantined through the Python SDK.
 - Eval suite over every polyglot-shop and patient-zero fault; Legion spike
 - **TypeScript and Java SDKs**, right after Go, Python and Rust settle the API
 
-## Phase 4 — Learning down the ladder
+## Phase 4 — Learning down the ladder (built, on branch `phase-4`)
 
-- Scribe, promote to runbook, similar-incident lookup
+Deterministic; the agents of Phase 3 plug into its seams later. See
+[19-learning.md](19-learning.md) and ADR-0012.
+
+- ✅ **Operator proposals**: a human proposes a treatment for an incident no runbook treats (`Healer.Healing.propose/3`); same gate, always waits for approval; the seam for the Planner
+- ✅ **Scribe**: an immutable post-incident report when an incident closes (timeline, signals by kind and sender, treatments, decisions, approvals, verdict, outcome, intent log references), as Markdown; `summary` kept for an agent
+- ✅ **Promote to runbook**: kept, human-approved treatments become candidates (never from rolled-back treatments or untrusted senders); a human promotes or rejects; learned runbooks in the database, exact trigger and scope, start in `assist`
+- ✅ **Records** for every runbook; graduation to `auto` opt-in (`auto_after`), never for level 3+ or forward-only; demotion after rollbacks
+- ✅ **Similar-incident lookup**: fingerprint, then kind and source, then text; bounded; advisory in proposals and reports; the `similar_incidents(text)` agent tool
+- ✅ `mix healer.learning` and `tools/dev/learning-demo.sh`
+- Agent-written summaries and proposals (with Phase 3); runbooks broader than one trigger; L2 runbooks becoming L1 reflexes in the probe
 
 ## Phase 5 — Console
 

@@ -30,6 +30,8 @@ workspace folder (ADR-0009).
 | [17-testing.md](17-testing.md) | What we test and how: principles, every suite, CI, live checks before a release, known gaps |
 | [18-security-audits.md](18-security-audits.md) | Every security audit run: what it found and how each finding was fixed |
 | [adr/0011-sdk-repositories.md](adr/0011-sdk-repositories.md) | Each SDK in its own, self-contained repository; protocol synced from app |
+| [19-learning.md](19-learning.md) | Learning down the ladder (Phase 4): the Scribe's reports, runbook candidates promoted by a human, learned runbooks, similar incidents |
+| [adr/0012-learning-down-the-ladder.md](adr/0012-learning-down-the-ladder.md) | Learning is deterministic, human-promoted and exact; graduation opt-in |
 | [18-approvals-and-heal-modes.md](18-approvals-and-heal-modes.md) | Proposal: how approval requests reach people and how they answer; heal modes set through the SDK (in place, elsewhere first, dry run) |
 | [adr/](adr/) | Architecture Decision Records |
 | [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact. Update it when docs change. |
