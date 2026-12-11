@@ -13,7 +13,8 @@ nothing. Only then is the code pushed.
 | Run | Date | Code audited | Result |
 |---|---|---|---|
 | 1 | 11 Dec 2026 | app `af319ce`, sdk-go `b579503`, sdk-py `eee98a4`, sdk-rs `a0cd58d` | 35 findings, 4 primitives; all fixed |
-| 2 | 11 Dec 2026 | app `54c8fc7`, sdk-go `c655464`, sdk-py `7066151`, sdk-rs `9a09d38` | in progress |
+| 2 | 11 Dec 2026 | app `54c8fc7`, sdk-go `c655464`, sdk-py `7066151`, sdk-rs `9a09d38` | 15 findings, 1 primitive; all fixed |
+| 3 | 11 Dec 2026 | after the run 2 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -78,6 +79,52 @@ nonce is in that store: a restart can't readmit a step. The healer refuses to
 start with a step timeout over 300 s (the default is 15 s). The shared
 conformance vectors grew from 17 to 25 cases, and every probe and SDK runs
 them.
+
+## Run 2
+
+**What was audited.** The code with every run 1 fix merged: 23 units (app 17,
+each SDK 2). 20 findings were checked; 4 were refuted or not security. The
+Rust SDK had none.
+
+### app
+
+| Severity | Finding | Fix |
+|---|---|---|
+| medium | Intent log: `verify/0` accepted a chain rewritten entirely with unkeyed or unknown-algorithm entries | Unknown algorithms never verify; unkeyed entries count only up to `legacy_unkeyed_until` (default none) |
+| medium | BEAM probe: a treatment request without an envelope crashed the link when 4 treatments were in flight | Answered `REJECTED` in every state; never crashes |
+| medium | Tokenless ingest on loopback accepted any patient, with no opt-in and no `Host` check | Needs `HEALS_INGEST_INSECURE_LOOPBACK=1`; a non-loopback `Host` is refused (DNS rebinding) |
+| medium | The open-incident cap was per patient only, so made-up patient names opened unbounded incidents | A global cap of 5000 as well, with one global overflow incident; opening is serialised, so concurrent senders can't overrun either cap |
+| medium | HTTP ingest inflated up to 16 MB and decoded it with no element or depth bound | 4 MB inflated at most; JSON depth 32 and 100,000 values, checked before decoding; OTLP protobuf at most 10,000 resources, scopes and records, counted on the wire |
+| low | No limit on failed bearer-token attempts or on token strength | Tokens of at least 32 bytes; 10 failures a minute from one address get 429 |
+| low | BEAM probe: each Welcome added another heartbeat timer chain | One timer per link, tagged with its session |
+| low | BEAM probe: plaintext link with no server authentication by default | Plaintext needs `insecure_loopback: true` |
+| low | Shared Go probe link (heal-k8s): one goroutine per treatment request, leaking after the session | At most 4 in flight; refusals inline, without a goroutine |
+| low | Every signal cast to the one Healing process with no coalescing | At most one queued update per open incident |
+| low | No way to deny a probe certificate | Deny list by SPIFFE URI or serial (`HEALS_DENY_IDS`, `HEALS_DENY_SERIALS`) |
+| low | BEAM probe: healer-initiated work not rate limited | Queries 60 a minute; refusal logs 10 a minute |
+| primitive | The private key file was written with the default mode, then set to 0600 | Created empty and set to 0600 before the key is written |
+
+### SDKs
+
+| SDK | Severity | Finding | Fix |
+|---|---|---|---|
+| Go | medium | Each request refused as busy started a goroutine, with no limit | Refusals answered inline; dropped and counted if the queue is full |
+| Go | low | A step dated ahead of the probe clock could be replayed after a restart | Signed steps are bound to the session (protocol 1.3); see below |
+| Python | low | An undo stayed usable after a rollback that failed or overran | Used up when its rollback starts |
+| Python | low | A sync `validate` ran with no deadline while holding the executor lock | `validate` runs under the step deadline; the kill switch never waits for a step |
+
+Also fixed, though the second check found no security effect: a Go remedy
+that overran its deadline lost its undo. The late undo is now kept, and every
+undo runs at most once.
+
+### Signed steps bound to the session
+
+Run 1's replay rule refused a step issued before the probe's nonce store
+started. A step dated up to 30 s ahead of the probe's clock could still slip
+through after a restart. Since protocol 1.3 every signed step carries the
+session id from the healer's Welcome, and a probe refuses a step for any other
+session as a replay. A restart or reconnect is a new session, so no captured
+step survives it, whatever the clocks say.
 
 ### Not changed
 
