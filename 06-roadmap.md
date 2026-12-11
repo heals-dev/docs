@@ -63,6 +63,15 @@ a poison message in payments is quarantined through the Python SDK.
 
 - Jido incident cases, Diagnostician and Planner, local-first models, cost tracking
 - Eval suite over every polyglot-shop and patient-zero fault; Legion spike
+- **kagent adapter (exploring)**, for Kubernetes users, optional: a `Healer.Agent`
+  adapter that asks a [kagent](https://github.com/kagent-dev/kagent) agent for a
+  diagnosis over A2A, reusing its Kubernetes and Prometheus tools; its Agent
+  Substrate keeps the agent's memory while the pod is suspended, so a rarely used
+  diagnosis agent costs nothing while idle. Plus a heals MCP server so kagent
+  agents can read incidents and propose fixes. The output is only a proposal
+  (`propose/3`, then the gate, signed steps, verification); the agent is read-only
+  (tool allow-list, no shell, egress policy); ServiceAccount token auth; a pinned
+  kagent version. The default stays Jido inside the healer, local-first.
 - **TypeScript and Java SDKs**, right after Go, Python and Rust settle the API
 
 ## Phase 4 — Learning down the ladder (built, on branch `phase-4`)
