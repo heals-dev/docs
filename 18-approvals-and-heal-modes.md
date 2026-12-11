@@ -3,8 +3,10 @@
 Status: **approvals are built** (app branch `approvals`, ADR
 [0013](adr/0013-approvals.md)): requests, approvers with roles and personal
 tokens, the approvals API, the `heals` CLI, webhooks with a signed callback,
-and IEx, all behind one channel interface. **Heal modes (part 2) are still a
-proposal.**
+and IEx, all behind one channel interface. **OIDC sign-in for approvers is
+built** (app branch `oidc`, ADR 0013 addendum): `heals login` with the device
+flow, and the API accepting a verified ID token next to personal tokens.
+**Heal modes (part 2) are still a proposal.**
 
 ## 1. Approvals
 
@@ -87,10 +89,158 @@ At most 1000 approvers, 32 roles and 16 relays each. A release has no Mix:
 `Healer.Approvals.CLI.run(argv)` in its remote shell.
 
 **Identity is pluggable.** The API asks each configured identity method
-(`:approvals, identities:`) for the approver behind a bearer token; personal
-tokens are the first. OIDC comes next: a method that verifies an ID token and
-maps its issuer and subject to an approver through a credential
-(`method: "oidc"`, `subject`), so the same roles and rules apply.
+(`:approvals, identities:`) for the approver behind a bearer token: personal
+tokens (`Healer.Approvals.Approvers.Token`) and OIDC
+(`Healer.Approvals.OIDC`). Each says which credential it was (the rate limit
+key) and how the person signed in (what the intent log records). Whatever the
+method, the same approver records, roles and rules apply.
+
+### OIDC sign-in
+
+An approver can sign in with the organisation's OpenID provider (Keycloak,
+Dex, Entra ID, Okta, Google, Authentik...) instead of a personal token. The
+`heals` CLI gets an ID token with `heals login`; the API takes it as the
+bearer and verifies it on every request (`Healer.Approvals.OIDC`).
+
+**Turning it on.** One provider from the environment:
+
+```sh
+HEALS_OIDC_ISSUER=https://idp.example.com/realms/ops   # turns the method on, next to tokens
+HEALS_OIDC_CLIENT_ID=heals-cli                         # the aud of the ID tokens
+HEALS_OIDC_CA=/etc/heals/idp-ca.pem                    # optional: pin the provider's CA
+HEALS_OIDC_MAP_BY=subject                              # or subject,email
+HEALS_OIDC_EMAIL_DOMAINS=example.com                   # required for email
+HEALS_OIDC_TOKEN_TYPES=id_token                        # or access_token (RFC 9068) with HEALS_OIDC_AUDIENCE
+```
+
+or several in config, with roles from groups:
+
+```elixir
+config :healer, :approvals,
+  identities: [Healer.Approvals.Approvers.Token, Healer.Approvals.OIDC],
+  oidc: [
+    providers: [
+      [issuer: "https://idp.example.com/realms/ops", client_id: "heals-cli",
+       ca_file: "/etc/heals/idp-ca.pem", map_by: [:subject],
+       group_roles: [{"oncall-checkout", ["checkout/*=approve"]}]]
+    ],
+    skew_s: 60, max_age_s: 3_600
+  ]
+```
+
+A bad provider (an `http` issuer off loopback, `none` or `HS*` in `algs`,
+`map_by: [:email]` without domains, a missing CA file, bad group roles)
+stops the healer from starting.
+
+**What a token must be.** Every check on every request, in this order:
+
+| Check | Rule |
+|---|---|
+| Shape | A compact JWS of at most 16 KiB: three base64url segments, no padding. A header with `crit`, `jku`, `jwk`, `x5u` or `x5c` is refused: keys come only from the issuer |
+| Algorithm | `RS256/384/512`, `PS256/384/512`, `ES256/384/512` or `EdDSA` (Ed25519, Ed448), narrowed per provider by `algs`. **`none` and every `HS*` are refused**, whatever the configuration: an HMAC "verified" with a public key is a forgery anyone can make |
+| Issuer | `iss` is a configured issuer, exactly |
+| Kind | ID token: header `typ` absent or `JWT`. A JWT access token (`typ: at+jwt`, RFC 9068) only with `token_types: [:access_token]`; each is refused where the other is expected |
+| Key | The key the header's `kid` names in the issuer's JWKS, of the right type and curve (`kty`, `crv`, `alg`, `use`, `key_ops` must fit); RSA at least 2048 bits. Without a `kid`, only if exactly one key fits |
+| Signature | Verified with OTP `:public_key`/`:crypto`; a malformed key or signature is a failure, never a crash |
+| Audience | ID token: `aud` holds the `client_id`, and `azp`, if present, is the `client_id`. Access token: `aud` holds the configured `audience` |
+| Time | `exp` in the future, `nbf` and `iat` not in the future, each within `skew_s` (60 s); `iat` at most `max_age_s` (1 hour) ago, whatever `exp` says |
+| Subject | `sub` a string of 1 to 255 bytes |
+| Approver | The identity maps to an approver who exists and is enabled (below) |
+| Nonce | For a client that sent one (an authorization code flow), the token must carry it, compared in constant time (`OIDC.validate/5`). The device flow has none; the CLI checks a nonce the provider echoes |
+
+**Discovery and keys** (`Healer.Approvals.OIDC.Keys`). The healer reads
+`<issuer>/.well-known/openid-configuration` (its `issuer` must be the
+configured one exactly) and the `jwks_uri` it names, over TLS 1.3, verified
+against `ca_file` if set, else the system's CAs, host name checked; plain
+http only to a loopback test provider, and an https issuer's JWKS must be
+https too. No redirects, 64 KiB at most, 5 s. Keys are kept in ETS and read
+again after `jwks_ttl_ms` (1 hour), or when a token names a `kid` the healer
+doesn't hold (the provider rotated), but at most once per
+`jwks_min_refresh_ms` (1 minute) per issuer, by one process, so made-up
+`kid`s can't make the healer hammer the provider. A JWKS of more than
+`max_keys` (32) is refused. If the provider can't be reached, the keys held
+keep working for `jwks_max_stale_ms` (24 hours) after they were fetched,
+then OIDC sign-in stops (personal tokens still work).
+
+**Mapping to approvers.** An identity never creates an approver, and never
+gives roles by itself. `map_by` (default `[:subject]`), tried in order:
+
+- `:subject`: an explicit link from issuer and `sub` to an approver,
+  stored as a credential (`method: "oidc"`, `subject: "<issuer>|<sub>"`,
+  at most 255 bytes). One identity belongs to one approver.
+  ```sh
+  mix healer.approvers oidc alice --by root --issuer https://idp.example.com/realms/ops --subject 248289761001
+  ```
+  `revoke` revokes the approver's tokens and links; a new personal token
+  revokes only older tokens. A revoked link may be given to someone else.
+- `:email`: the approver whose id is the token's `email`, lowercased, only
+  when `email_verified` is exactly `true` and the domain is one of the
+  provider's `email_domains`. For providers where users can't choose their
+  own verified address in those domains.
+
+**Roles from groups.** Off by default. With `group_roles`, an approver signed
+in with a token whose `groups_claim` (default `groups`) lists a group also
+holds that group's roles (`glob=role`, as for approvers), for that request
+only: they are added to the approver's own roles, never stored, and a group
+never makes anyone an approver.
+
+**The intent log** records how each answer through the API was signed in:
+`auth: {method: "token", credential: <id>}` or `{method: "oidc", issuer,
+subject, via: "subject" | "email", credential}`; webhook answers say
+`webhook_signature`, IEx `shell`. `GET /v1/whoami` and `heals whoami` show it
+too. Rate limits are per credential: every token for the same OIDC identity
+shares one bucket. A refused OIDC token counts as a failed attempt for the
+address, like a wrong personal token, and the reason is logged (never the
+token).
+
+**`heals login`** uses the OAuth 2.0 device authorization grant (RFC 8628),
+made for terminals: no browser or local web server on the machine running
+the CLI, which suits jump hosts and air-gapped networks whose provider is
+reachable inside them.
+
+```sh
+$ heals login --issuer https://idp.example.com/realms/ops --client-id heals-cli [--idp-ca ca.pem]
+To sign in, open https://idp.example.com/realms/ops/device?user_code=WDJB-MJHT
+and enter the code: WDJB-MJHT
+Waiting...
+Signed in to https://idp.example.com/realms/ops as alice@example.com. Session saved in ~/.config/heals/login.json (mode 0600).
+$ heals approve <id>        # sends the ID token as the bearer
+$ heals logout
+```
+
+It checks discovery's `issuer`, polls the token endpoint at the provider's
+interval (5 s slower after `slow_down`) until the person approves, denies,
+or the code expires, checks the ID token it gets as far as a client can
+(issuer, audience, an echoed nonce, not expired), and saves the session: a
+new file made 0600 before anything is written to it, then renamed (folder
+0700). Without a personal token (`HEALS_TOKEN_FILE`, `HEALS_TOKEN`), every
+command sends the session's token, refreshed with the refresh token when it
+expires within a minute, if the provider gave one; otherwise `heals login`
+again. `--send access_token` sends the access token instead (for
+`token_types: [:access_token]`). Tokens are never printed. The provider is
+reached over TLS 1.3, verified against `--idp-ca`/`HEALS_OIDC_CA` or the
+system's CAs; plain http only to loopback. The client is public: no client
+secret.
+
+Provider setup: a public client (`heals-cli`) with the device grant on, the
+`openid` scope (plus `email` for `map_by: :email`, a groups claim for
+`group_roles`), and ID tokens signed with an asymmetric key.
+
+**Threat model of OIDC sign-in.**
+
+| Threat | What stops it |
+|---|---|
+| A forged token | Signature by the issuer's published key; `none`, `HS*` and header-supplied keys refused; key type and curve must fit the algorithm |
+| A token for another app at the same provider | `aud` must hold heals' client id (and `azp` be it), or the configured audience for access tokens; access and ID tokens can't stand in for each other |
+| A token from another provider | `iss` must be a configured issuer exactly; keys are only from that issuer's discovery, which must name itself |
+| A stolen ID token | Sent only over TLS (or loopback); at most 1 hour old (`max_age_s`) and unexpired; rate-limited per identity; unlinking or disabling the approver takes effect on the next request. As with a personal token: one approval, within the approver's roles |
+| A stolen session file | Mode 0600; the refresh token in it lasts as long as the provider lets it: revoke the session at the provider, and unlink the identity in heals |
+| Someone new at the provider | Maps to no approver: refused. Groups add roles only to existing approvers, and only when configured |
+| An email someone else can claim | Email mapping is off by default; on, it needs `email_verified: true` and an allowed domain |
+| Key rotation, or a flood of made-up `kid`s | One refetch per minute per issuer at most, by one process; bounded JWKS size and count |
+| The provider is down | Keys held keep working up to 24 hours; personal tokens always work |
+| The provider or its signing key is compromised | It can sign in as any linked identity (as it can for every app it serves): within those approvers' roles, never past the rules (distinct people, exact steps, the proposer can't approve). Keep a personal-token approver for two-person requests, or pin the CA and narrow `algs` |
+| A man in the middle on discovery or JWKS | TLS 1.3 verified against a pinned CA or the system's; no redirects; https JWKS for an https issuer |
 
 ### What a request shows
 
@@ -119,7 +269,7 @@ the answer counts.
 
 | Channel | Reaches people | Answers | Proof | Status |
 |---|---|---|---|---|
-| **API + `heals` CLI** | People pull pending requests | `heals approve` / `heals deny` | Personal token (Bearer) | **Built** |
+| **API + `heals` CLI** | People pull pending requests | `heals approve` / `heals deny` | Personal token or OIDC ID token (Bearer; `heals login`) | **Built** |
 | **Webhook** | Signed POST of each request and change | Signed callback relaying a named approver | HMAC-SHA-384 callback signature, fresh, single use; approver opted in | **Built** |
 | **IEx** | — | `Healer.Healing.approve/2`, `deny/2` with `by:` an approver id | Shell access | **Built** |
 | Console inbox | Pending requests in the console | Approve or deny after SSO | OIDC | Phase 5 |
@@ -128,7 +278,9 @@ the answer counts.
 | FIDO / biometric gate | A prompt on the approver's device | Touch or biometric on a hardware authenticator | WebAuthn assertion (exploring the owner's `human-gate`, github.com/interposed/human-gate) | Later, exploration |
 
 Air-gapped installs: the API, CLI, webhooks to internal endpoints and IEx
-need no internet. Nothing in the approval path calls a SaaS.
+need no internet. OIDC needs the provider reachable from the healer and the
+CLI, which an internal one (Keycloak, Dex) is. Nothing in the approval path
+calls a SaaS.
 
 ### The approvals API
 
@@ -138,7 +290,7 @@ A separate listener (`config :healer, :approvals_api`, default
 | Request | What |
 |---|---|
 | `GET /healthz` | Liveness, no token |
-| `GET /v1/whoami` | The approver behind the token, roles, kill switch state |
+| `GET /v1/whoami` | The approver behind the token, roles, how they signed in (`auth`), kill switch state |
 | `GET /v1/approvals[?patient=]` | Pending requests the approver may see (at most 200) |
 | `GET /v1/approvals/<id>` | One request; `404` if the approver has no role for its patient |
 | `POST /v1/approvals/<id>/approve` | `{"steps_hash", "reason"?}`: the hash is required |
@@ -146,6 +298,7 @@ A separate listener (`config :healer, :approvals_api`, default
 | `POST /v1/kill-switch` | `{"on": bool}`, role `kill_switch` |
 | `POST /v1/webhooks/<id>/callback` | A webhook's signed callback (no token) |
 
+- **Bearer**: a personal token, or an OIDC ID token when OIDC is on.
 - **TLS** with the heals profile (TLS 1.3, AES-256-GCM, hybrid ML-KEM first)
   from `HEALS_APPROVALS_TLS_CERT/KEY`, or the HTTP ingest's certificate.
   Without TLS it only starts on loopback.
@@ -173,6 +326,8 @@ heals approve <id> [--reason "..."] [--steps-hash <hash from show>]
 heals deny <id> --reason "..."
 heals whoami
 heals kill-switch on|off
+heals login --issuer <url> --client-id <id>          # OIDC instead of a token file
+heals logout
 ```
 
 HTTPS is verified against the pinned CA file only (never the system store),
@@ -253,8 +408,11 @@ at least one direct approver.
 
 ## Deferred
 
-- **OIDC** for approvers (next): an identity method behind the same
-  interface.
+- **OIDC, more**: the authorization code flow with PKCE and a loopback
+  redirect (the nonce check is built for it); confidential clients (a client
+  secret); token revocation and introspection at the provider; providers
+  that only speak TLS 1.2; the kill switch entry recording the sign-in
+  method (it records the approver and `api`).
 - **Chat** (Mattermost, Slack, Teams) and **email**: channels behind
   `Healer.Approvals.Channel`, with signed action tokens.
 - **FIDO / biometric approval** through the owner's human-gate project: an

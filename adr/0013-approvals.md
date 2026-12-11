@@ -67,3 +67,44 @@ becoming the easiest way to make heals act. Options were written up in
 - Anyone who can write the healer's database can create approvers and
   tokens, as they can already write runbooks: the database role is the
   healer's alone.
+
+## Addendum: OIDC sign-in for approvers (2026-12-12)
+
+Built on app branch `oidc` ([18](../18-approvals-and-heal-modes.md), "OIDC
+sign-in").
+
+1. **OIDC is an identity method, not a channel.** `Healer.Approvals.OIDC`
+   sits next to personal tokens in `identities:`; the API takes a verified
+   ID token as the bearer, and the same approver records, roles and rules
+   apply. Webhook-relayed answers are unchanged: they still need approvers
+   who opted in.
+2. **JOSE on OTP alone.** A small verifier (`Healer.Approvals.OIDC.JWT`) on
+   `:public_key` and `:crypto`: RS*, PS*, ES256/384/512 and EdDSA; `none`,
+   `HS*` and keys carried in the token's header are refused whatever the
+   configuration. We chose this over `jose` or `joken`: verification is the
+   only operation we need, the library surface (JWE, HS*, header keys) is
+   the part we would have to turn off, and the healer's dependencies stay
+   what an air-gapped operator can audit. It is tested against a local fake
+   provider with real keys of every kind.
+3. **Keys only from the issuer's discovery and JWKS**, over verified TLS 1.3
+   (pinned CA optional), cached with a TTL, refetched on an unknown `kid` at
+   most once a minute per issuer by one process, bounded in size, kept up to
+   24 hours when the provider is down.
+4. **Identities map; they never create.** An explicit issuer+subject link
+   per approver (`mix healer.approvers oidc`), or, if configured, a verified
+   email in allowed domains equal to the approver's id. Roles from groups are
+   off by default; configured per group and patient glob, they add to an
+   existing approver's roles for one request and are never stored.
+5. **The CLI signs in with the device authorization grant** (RFC 8628): no
+   browser or listener on the machine running `heals`. The session is a 0600
+   file, refreshed when a refresh token allows. The authorization code flow
+   with PKCE is deferred; the healer's claim checks already take a nonce
+   for it.
+6. **The intent log records how each answer was signed in**: the token's
+   credential id, or the OIDC issuer and subject.
+
+Consequences: issuing a personal token no longer revokes an approver's other
+credentials (only older tokens); `revoke` revokes tokens and OIDC links. A
+provider whose signing key is compromised can sign in as any linked
+identity, within those approvers' roles and never past the rules; that is
+the trust every app of that provider already places in it.

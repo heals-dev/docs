@@ -664,7 +664,7 @@ gate: approve | suggest ──► treatment awaiting_approval | suggested
                                  │                                  │
                                  │                 Channel.notify ──┴──► webhook: signed POST (queue, retries)
                                  ▼
-  answers: API + heals CLI (token) │ webhook callback (signed, relayed) │ IEx (approve/2, deny/2)
+  answers: API + heals CLI (token/OIDC) │ webhook callback (signed, relayed) │ IEx (approve/2, deny/2)
                                  │  Channel.verify: who, how proven
                                  ▼
              Healing.decide (one process) ── Approvals.check:
@@ -689,8 +689,16 @@ gate: approve | suggest ──► treatment awaiting_approval | suggested
 - **Required and expiry.** By reversibility and level (default 1 reversible,
   2 forward-only, 2 level 4; 30 min), per patient glob.
 - **Approvers.** `approvers` (id, name, roles `glob=role`, relays) and
-  `approver_credentials` (personal tokens as PBKDF2-HMAC-SHA-384 hashes; an
-  OIDC subject later). `mix healer.approvers`.
+  `approver_credentials` (personal tokens as PBKDF2-HMAC-SHA-384 hashes;
+  OIDC links as `<issuer>|<sub>`). `mix healer.approvers`.
+- **Sign-in.** The API's bearer is a personal token or an OIDC ID token
+  (`Healer.Approvals.OIDC`): signature by the issuer's JWKS key
+  (`OIDC.Keys`: discovery, TLS 1.3, cached, refetched on a new `kid` at most
+  once a minute), `iss`, `aud`/`azp`, `exp`/`nbf`/`iat` within 60 s, at most
+  1 hour old, then the linked approver (or a verified email, if configured);
+  roles from groups only if configured. `heals login` gets the token with
+  the device flow and keeps it in a 0600 file. The intent log's `approval`
+  entries record `auth` (token credential, or OIDC issuer and subject).
 - **Decisions.** `approval_decisions`: approver, approve or deny, reason,
   channel (`api`, `iex`, `webhook:<id>`), relayed, time; one per approver and
   request.
@@ -777,6 +785,10 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_APPROVALS_IP`, `HEALS_APPROVALS_PORT` | Approvals API address (default 127.0.0.1:7490) |
 | `HEALS_APPROVAL_WEBHOOKS_FILE` | Approval webhooks, a JSON list (mode 0600) |
 | `HEALS_APPROVAL_EXPIRY_MS` | How long a request stays open (default 30 min) |
+| `HEALS_OIDC_ISSUER`, `HEALS_OIDC_CLIENT_ID` | One OIDC provider for approvers; setting the issuer turns OIDC sign-in on next to personal tokens |
+| `HEALS_OIDC_CA` | Pin the provider's CA (default: the system's CAs) |
+| `HEALS_OIDC_MAP_BY`, `HEALS_OIDC_EMAIL_DOMAINS` | `subject` (default) or `subject,email`; email mapping needs the domains |
+| `HEALS_OIDC_TOKEN_TYPES`, `HEALS_OIDC_AUDIENCE` | `id_token` (default) or `access_token` (RFC 9068), and the access tokens' audience |
 
 Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
 timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
@@ -797,7 +809,12 @@ Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
 `max_pending_per_patient` 20 and `max_pending_total` 1000, `sweep_ms` 5 s,
 `token_iterations` 210,000, `channels`, `identities`, `webhooks`,
 `webhooks_file`, `webhook_delivery` (queue 1000, 4 at once, 8 attempts,
-1–60 s backoff, 10 s timeout), `callback_skew_s` 300. The API
+1–60 s backoff, 10 s timeout), `callback_skew_s` 300, and `oidc`:
+`providers` (each `issuer`, `client_id`, `audience`, `token_types`, `algs`,
+`map_by`, `email_domains`, `ca_file`, `groups_claim`, `group_roles`),
+`skew_s` 60, `max_age_s` 3600, `jwks_ttl_ms` 1 h, `jwks_min_refresh_ms`
+1 min, `jwks_max_stale_ms` 24 h, `max_keys` 32, `http_timeout_ms` 5 s,
+`max_body` 64 KiB. The API
 (`:approvals_api`): `ip`, `port`, `tls`, `rate_limit` (per address 10/s burst
 30, per token 5/s burst 20).
 
@@ -810,12 +827,12 @@ Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
 | Go admission library (`protocol/admission`), conformance-checked | Heal modes ([18](18-approvals-and-heal-modes.md)) |
 | Probe protocol 1.3: delivery acknowledgements, steps bound to one session | Treatment results redelivered after a reconnect |
 | mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |
-| Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, chat and email; OIDC approvers |
+| Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, chat and email |
 | Read-only introspection; Go, Python, Rust SDKs | Agents (Phase 3) |
 | Healing: runbooks, policy gate, signed steps, settle-window verification, rollback, freeze, hash-chained intent log | Durable spooling of unacknowledged batches |
 | Probe executor with the 8 admission checks, undo refs, kill switch, rate limit | |
 | Learning (Phase 4): operator proposals, Scribe reports, candidates promoted by a human, learned runbooks with records, similar incidents | Agent-written summaries and proposals (Phase 3) |
-| Approvals: requests bound to exact steps, expiry, named approvers with roles and personal tokens, two people for forward-only and level 4, the approvals API, the `heals` CLI, signed webhooks and callbacks | FIDO/biometric approval (exploration) |
+| Approvals: requests bound to exact steps, expiry, named approvers with roles and personal tokens, two people for forward-only and level 4, the approvals API, the `heals` CLI, signed webhooks and callbacks; OIDC sign-in (`heals login`, device flow) | FIDO/biometric approval (exploration) |
 
 Known limits: unacknowledged batches and probe-side undo data are in memory
 only (a probe restart loses them); a treatment result sent while the link is
