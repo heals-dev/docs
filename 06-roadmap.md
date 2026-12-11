@@ -59,6 +59,22 @@ Then:
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
 a poison message in payments is quarantined through the Python SDK.
 
+- **Delegated approvals (next, with approvals)**: two forms of one signed,
+  scoped standing approval.
+  - *"Act yourself next time"*, offered while approving a request: if the same
+    case comes back (same patient and trigger, the same signed steps), heals
+    acts without asking, for a time or a number of heals the approver picks,
+    within the patient's scope and levels.
+  - *Time-boxed grants*: "until Friday, for these patients, reversible fixes up
+    to level 3, at most 10 heals". Later they also cover fixes the Phase 3 agents
+    propose, still only from each patient's catalogue.
+
+  Guardrails: granting needs the approvals the riskiest covered fix needs;
+  forward-only and level 4 only when named, with two signers; a hard end and a
+  budget; a failed or flapping fix ends the grant for that patient; revocable at
+  once (CLI, webhook, kill switch); no agent can create, widen or extend a grant;
+  every heal names its grant in the intent log, and a digest says what was done.
+
 ## Phase 3 — Agents diagnose (L3)
 
 - Jido incident cases, Diagnostician and Planner, local-first models, cost tracking
@@ -73,6 +89,9 @@ a poison message in payments is quarantined through the Python SDK.
   (tool allow-list, no shell, egress policy); ServiceAccount token auth; a pinned
   kagent version. The default stays Jido inside the healer, local-first.
 - **TypeScript and Java SDKs**, right after Go, Python and Rust settle the API
+- **Revisit delegated approvals for agents**: decide how grants cover fixes the
+  Diagnostician and Planner propose (for example per agent and model, only with
+  a minimum eval score, only after a rehearsal), keeping the Phase 2 guardrails
 
 ## Phase 4 — Learning down the ladder (built, on branch `phase-4`)
 
