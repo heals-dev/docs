@@ -24,7 +24,8 @@ nothing. Only then is the code pushed.
 | 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); all fixed. No SDK findings |
 | 11 | 11 Dec 2026 | app `9661c6a`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
 | 12 | 11 Dec 2026 | app `464d838`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
-| 13 | 11 Dec 2026 | after the run 12 fixes | in progress |
+| 13 | 11 Dec 2026 | app `2ee1c17`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
+| 14 | 11 Dec 2026 | after the run 13 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -354,6 +355,24 @@ documented limits; the SDKs had none for the fourth run in a row.
 Found while fixing: an Alertmanager alert whose `fingerprint` wasn't a string
 crashed the request; such a fingerprint is now ignored.
 
+## Run 13
+
+**What was audited.** The code with every run 12 fix merged: 23 units, the
+second check and the cross-unit pass. Two app findings were refuted (a
+documented budget limit, and a remedy parameter only the operator sets); the
+SDKs had none for the fifth run in a row.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | low | The intent log capped probe text by characters, not bytes, so text of any byte size reached the append-only log | Every string from a peer is cut by bytes on a character boundary, reading only a short prefix: 2000 bytes in the intent log, 1024 for a result's detail, 256 for an undo reference |
+| healer | low | The shipped rollback runbook ran on any multi-patient probe allowed for the patient | It names heal-k8s's exact principal as executor and sender; the docs tell operators to do the same for every infrastructure runbook |
+
+Found while fixing: a treatment reason over 255 characters failed to save and
+froze the patient; it is now cut. A result with an enum value the healer
+doesn't know crashed the executor; it now counts as a failed step. The BEAM
+probe cuts wire strings by bytes too. Flaky healing tests were traced to
+executors outliving their test's database sandbox.
+
 ## Facts for the operator
 
 Facts the audit could not decide from the code, for the operator: the
@@ -579,3 +598,14 @@ characters.
 **app**
 
 - `2ee1c17` Triage: bound each signal's stored data by entries, values and bytes
+
+### Run 13
+
+**app**
+
+- `cb1caaa1a3` Healer: cap probe and peer strings by bytes, not graphemes
+- `7e122038a5` Healing: the shipped rollback runbook names heal-k8s's exact principal
+- `1faaf35e35` Tests: stop treatment executors before the sandbox owner goes
+- `6ecf9a6425` LogText.cap: drop an unreachable clause; test Triage's byte caps
+- `2841bc258d` Executor: a result enum the healer doesn't know is a failure, not a crash
+- `762279995f` heal_probe: cut strings on the wire by bytes, not graphemes
