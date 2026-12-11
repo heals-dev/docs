@@ -21,8 +21,8 @@ nothing. Only then is the code pushed.
 | 7 | 11 Dec 2026 | app `7febea1`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 5 findings; all fixed |
 | 8 | 11 Dec 2026 | app `6894e01`, sdk-go `4bd5d71`, sdk-py `9712216`, sdk-rs `1aae384` | 4 findings, 2 primitives; all fixed |
 | 9 | 11 Dec 2026 | app `c9bbea4`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 5 findings; all fixed. No SDK findings |
-| 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); fixes in progress. No SDK findings |
-| 11 | | after the run 10 fixes | next |
+| 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); all fixed. No SDK findings |
+| 11 | 11 Dec 2026 | after the run 10 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -317,12 +317,12 @@ run 6).
 
 | Where | Severity | Finding | Fix |
 |---|---|---|---|
-| healer | high | Probe-link messages are decoded by a protobuf library that merges a repeated singular field by appending, so one 2 MiB message from a probe costs the shared healer quadratic CPU | In progress: one pre-decode check in `heal_protocol` (the OTLP check from run 6, made shared) on every probe-link message |
-| BEAM probe | medium | The same in the other direction: a healer peer could burn the patient's CPU | In progress: the same check on every healer message |
-| BEAM probe | medium | Healer messages could pile up in the gRPC stream process while the link was stalled | In progress |
-| healer | low | A lost wakeup in incident coalescing could stop healing from reconsidering an incident | In progress |
-| heal-k8s | low | One quorum vote table for all patients, so one patient's pods could evict another's votes | In progress: per patient |
-| heal-k8s | low | One owner-lookup budget for all patients | In progress: per patient, under the global cap |
+| healer | high | Probe-link messages are decoded by a protobuf library that merges a repeated singular field by appending, so one 2 MiB message from a probe costs the shared healer quadratic CPU | `HealProtocol.WireCheck` (the OTLP check from run 6, made shared) runs before every probe-link message is decoded: a repeated singular field is refused, and elements and depth are bounded. The healer's probe link accepts only this checked codec |
+| BEAM probe | medium | The same in the other direction: a healer peer could burn the patient's CPU | The probe runs the same check on every healer message |
+| BEAM probe | medium | Healer messages could pile up in the gRPC stream process while the link was stalled | At most 64 unread messages, 8 MiB and 200k elements; past that the stream is reset and the link reconnects |
+| healer | low | A lost wakeup in incident coalescing could stop healing from reconsidering an incident | The waiting update is changed in place, or queued again if it was taken meanwhile |
+| heal-k8s | low | One quorum vote table for all patients, so one patient's pods could evict another's votes | One table per patient, each capped; a full table evicts only that patient's votes |
+| heal-k8s | low | One owner-lookup budget for all patients | Each patient has its own budget (1 a second, burst 10) inside the global one |
 
 ## Facts for the operator
 
@@ -527,4 +527,10 @@ characters.
 
 ### Run 10
 
-In progress.
+**app**
+
+- `f817d6b6a0` Probe link: check each message on the wire before the healer decodes it
+- `b11c9d7f1f` Probe: check the healer's messages before decoding, and bound the unread queue
+- `5d4a1eb079` Healing: no lost wakeup when coalescing incident updates
+- `9692c92c90` heal-k8s: one quorum vote table per patient
+- `9661c6a5a8` heal-k8s: owner lookup budgets per patient, within the global one
