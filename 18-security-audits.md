@@ -25,7 +25,8 @@ nothing. Only then is the code pushed.
 | 11 | 11 Dec 2026 | app `9661c6a`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
 | 12 | 11 Dec 2026 | app `464d838`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
 | 13 | 11 Dec 2026 | app `2ee1c17`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
-| 14 | 11 Dec 2026 | after the run 13 fixes | in progress |
+| 14 | 11 Dec 2026 | app `7622799`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
+| 15 | 11 Dec 2026 | after the run 14 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -373,6 +374,19 @@ doesn't know crashed the executor; it now counts as a failed step. The BEAM
 probe cuts wire strings by bytes too. Flaky healing tests were traced to
 executors outliving their test's database sandbox.
 
+## Run 14
+
+**What was audited.** The code with every run 13 fix merged: 23 units, the
+second check and the cross-unit pass. One app finding was refuted (the shared
+owner-lookup budget, a documented limit); the SDKs had none for the sixth run
+in a row.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | A probe message was decoded with up to 1M elements before any per-sender limit, about 250 MB at the peak | A message may hold 262,144 elements (a full batch of 500 dense signals; the derivation is in `proto_codec.ex`), and each sender has a decode budget of two such messages at a time, charged before decoding |
+| healer | low | The settle-window verdict counted failures from every sender, so a sender the runbook excludes could force an undo | Treatments store their runbook's senders; verification counts only failures from them and the executor |
+| healer | low | A probe session outlived its client certificate | An expired certificate is refused, a session closes when its certificate expires, and the deny list is checked again every minute |
+
 ## Facts for the operator
 
 Facts the audit could not decide from the code, for the operator: the
@@ -609,3 +623,11 @@ characters.
 - `6ecf9a6425` LogText.cap: drop an unreachable clause; test Triage's byte caps
 - `2841bc258d` Executor: a result enum the healer doesn't know is a failure, not a crash
 - `762279995f` heal_probe: cut strings on the wire by bytes, not graphemes
+
+### Run 14
+
+**app**
+
+- `f2ae38ef42` Health: verify a treatment only on failures from its runbook's senders
+- `c32b4aacb6` Probe link: decode a probe message within a budget, and a sender within one too
+- `16fde4a4a2` Probe link: a session ends when its client certificate expires or is denied
