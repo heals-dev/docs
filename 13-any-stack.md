@@ -45,14 +45,6 @@ Language-neutral, defined once in `protocol/` (protobuf), and used by every prob
 | <img src="assets/lang/rust.svg" alt="Rust" width="24" height="24"> | Rust | `heals-dev/sdk-rs` | ML-KEM-1024 (CNSA 2.0) |
 | <img src="assets/lang/elixir.svg" alt="Elixir" width="48" height="20"> | Elixir and Erlang (BEAM probe, in `app`) | `heals-dev/app` | P-384 + ML-KEM-1024 hybrid (CNSA 2.0) |
 
-Go and the Go logo are trademarks of Google LLC. Python and the Python logo
-are trademarks of the Python Software Foundation. Rust and the Rust logo are
-trademarks of the Rust Foundation; the Rust logo is used unmodified under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Elixir and the
-Elixir logo are registered trademarks of the Elixir Team. heals is not
-affiliated with or endorsed by these projects.
-
-
 An SDK is small on purpose. It lets an app:
 
 1. Register **health checks** (vitals) that feed the health contract.
