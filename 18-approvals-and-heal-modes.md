@@ -336,6 +336,16 @@ stand-in and is never promoted; the live patient was never touched. After
 promotion, the live patient is verified again as today, and the usual rollback
 applies.
 
+### Proof before apply (exploring)
+
+`elsewhere_first` grows into a proof an approver can see: dry run, canary, or a
+rehearsal on a disposable copy made from a snapshot of the patient, with the
+health contract checked there and the signed result attached to the approval
+request as a `proof`. It is opt-in, the approver quorum may skip it (recorded),
+and urgent rollbacks to known-good stay in place. The copy never has real
+egress: no payments, emails or writes to real queues. See the roadmap
+([06](06-roadmap.md), Later).
+
 ### Failure modes and costs
 
 - **Time**: a staged heal takes at least two settle windows. For a patient

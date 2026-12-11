@@ -97,6 +97,25 @@ Deterministic; the agents of Phase 3 plug into its seams later. See
 
 ## Later
 
+- **Proof before apply (exploring).** Evidence for an approval, built on the
+  heal modes in [18](18-approvals-and-heal-modes.md): before a risky fix touches
+  production, heals can show it working first. Three levels:
+  - **Dry run:** the steps are valid, the gate allows them, the remedy's own
+    `validate` passes. Works everywhere.
+  - **Canary:** the fix on one replica or a slice of traffic first.
+  - **Rehearsal on a copy:** snapshot the patient, bring up a disposable copy,
+    apply the fix there, run the health contract for its settle window, and
+    attach the signed result to the approval request.
+
+  Opt-in per patient or remedy; the approver quorum can skip it (recorded), and
+  it's skipped when downtime matters more (a rollback to known-good stays in
+  place). Snapshot adapters only where the stack has them (Kubernetes namespace
+  copy, volume snapshots or database branches, Kafka topic mirror, DLQ replay,
+  traffic mirroring). Hard rules: the copy has no real egress, ever (no
+  payments, emails or writes to real queues; outbound calls stubbed or
+  isolated); the evidence records what the copy was and what traffic it saw;
+  remedies that change data say so and a rehearsal never replaces a human
+  approval for them.
 - **The healer as a patient of heals.** Today the healer restarts its own
   crashed processes (OTP supervision), marks a treatment cut short by a restart
   as `interrupted` and freezes that patient, and probes buffer and reconnect
