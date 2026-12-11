@@ -57,7 +57,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `remedy_test.exs`, `remedy_descriptor_test.exs` | Descriptors: levels, domains (app, infra, ops), reversibility, blast radius in range; undeclared keys dropped so the policy gate sees only declared metadata |
 | `treatment_and_verdict_test.exs`, `treatment_edge_test.exs` | Treatment shape; the healer never acts on `healthy` or `unknown`; only `violated` requires forensics first |
 
-### heal_probe — 74 tests, 95% coverage
+### heal_probe — 143 tests, 95.9% coverage
 
 | File | Proves |
 |---|---|
@@ -70,6 +70,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `remedies_test.exs`, `remedies_isolation_test.exs` | The allow-list: only registered remedies run, params validated before apply, duplicates refused at start, a raising or slow remedy can't break the list, the list can't change after start |
 | `remedy/restart_child_test.exs` | Restart with a fresh process, forward-only, refuses unknown targets, failure leaves the child down and says so |
 | `otp_floor_test.exs` | A vulnerable OTP only warns |
+| `vitals_test.exs` (5) | Vitals for health contracts: an event vital sends count, errors, mean and a histogram per interval and nothing for an empty one; counters are taken, not lost; units (native, µs, s, raw); a missing measurement or a raising error function counts nothing and the handler stays; polled numbers, mailbox lengths, a non-number, a slow poll and a dead process skipped; readings on their own every `vitals_ms`; bad vitals refused and the probe doesn't start |
 
 ### heal_protocol — 39 tests, 97% coverage
 
@@ -81,7 +82,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `runtime_test.exs` | The OTP floor per release line, including below-floor and unsupported lines |
 | `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
-### healer — 342 tests, 96.1% coverage (as of app commit `ed77a2f`, branch `approvals`; the table lists the main suites)
+### healer — 378 tests, 96.4% coverage (as of app commit `0792445`, branch `contracts`; the table lists the main suites)
 
 | File | Proves |
 |---|---|
@@ -103,6 +104,9 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `approvals/approvers_test.exs` (9) | Globs and roles; role parsing refuses junk and scoped `kill_switch`; save validates, is bounded (1000) and audited; tokens: format, only a PBKDF2 hash stored (redacted in inspect), wrong secret, unknown credential, rotation revokes, revoke and disable take effect, no token in the intent log; pluggable identity methods; `mix healer.approvers` |
 | `approvals/router_test.exs` (15) | The API: no token, wrong token, throttled failures (a valid token still passes), revoked token; whoami; list and show only patients the approver has a role for (`404` otherwise, nor answerable); approve needs and checks the hash; deny needs a reason; partial approvals, expired (`410`), policy refusals (`409`); body cap and JSON; rate limits per token and per address; the kill switch role; API and IEx share the rules; plaintext only on loopback |
 | `approvals/webhook_test.exs` (17) | Config refusals (short or equal secrets, http off loopback, bad ids, patients, CA file, duplicates; JSON file). Deliveries to a real local receiver: signature verified as documented, no secrets in the body, update events, only the webhook's patients, retries with the same delivery id then giving up, bounded queue, unreachable and https errors. Callbacks: a relayed approval counts; refused for a wrong secret, malformed or missing signature, unknown webhook, old or future timestamp, malformed fields, unknown approver, approver who didn't opt in, wrong role, patient outside the webhook's scope, stale steps, deny without a reason, a **replayed nonce**, a webhook with no callback secret, nonce table full; relays alone can't complete a two-person request; per-webhook rate limit |
+| `healing/contracts_test.exs` (17) | **Health contracts as data**: every rule type from config (atoms) and from a file (strings); 47 refusals, each naming the contract, rule and field (unknown keys, names, windows, comparisons, aggregations, kinds, severities, `contract/` names, adapter modules, adapters from a file, duplicate and built-in names, more than 32 rules or 256 contracts); the file read, bounded at 1 MiB and checked like config; first glob wins, globs without regular expressions. **The engine**: every aggregation; an empty window is the rule's `missing` or what the caller requires; peer values only as numbers within ±10^15; histogram percentiles merged and interpolated, mismatched bounds left out, bad histograms ignored; cumulative series by increase with resets; error rates from one vital or two counters; counts and absences; degraded outweighs unknown |
+| `healing/contract_health_test.exs` (15) | Over stored signals: no probe is unknown; a vital over its threshold is degraded with its evidence; windows, `since:` (but not for `absent:`), `require:`; only the given senders' readings count and the healer's own breach signals never do; count rules by kind, source and severity; error rates from cumulative counters; an adapter's answer, error, exception or odd reply; past the deadline unknown; at most `max_samples` readings. **The watch**: a breach becomes a `vital` signal from `healer:contract`, repeated only after `repeat_ms`; patients without rules and past `max_patients` skipped; a failing round is logged. **Runbooks for a breach**: only with the healer's signal, only while the runbook's senders breach the rule (an ingest token's readings don't trigger a patient runbook), learned runbooks alike. **End to end over real gRPC** with a real `HealProbe` sending vitals: latency over the contract opens an incident, the runbook runs, the contract keeps it with the evidence in the intent log; a remedy that doesn't fix the latency is rolled back |
+| `ingest/otlp_metrics_test.exs` (4) | OTLP metrics: gauges, sums and histograms become vital readings (value, histogram, cumulative, a series hash and no attributes); protobuf stored and read by a contract, for ingest senders only; JSON numbers as OTLP writes them, NaN, too-long integers, values past 10^15, bad histograms, unnamed metrics, summaries and exponential histograms skipped and counted; the item limit before decoding; `partial_success` |
 | `healing/edges_test.exs` (5) | A step no probe can take times out and rolls back; an executor crash leaves the treatment `interrupted`; treatments left mid-flight are interrupted at startup; approving something not waiting; no signing key, no signing |
 
 ### heals CLI — 15 tests, 99% coverage
@@ -115,13 +119,15 @@ into one path segment; every refusal explained; https needs a CA file and
 offers only TLS 1.3 with ML-KEM groups, SNI off for IP hosts; plain http only
 to loopback; a real request over loopback.
 
-### patient zero — 28 tests, 99% coverage
+### patient zero — 30 tests, 99% coverage
 
 The demo patient doubles as the first eval scenarios. Tests prove each fault
 does what it says and each expected heal works: a poison order makes OTP give
 up and `quarantine_message` + `restart_child` heal it (and quarantine rolls
 back); a slow payment gateway makes charges time out and recover; a slow
-event sink grows its mailbox and drains.
+event sink grows its mailbox and drains. `open_circuit` queues charges
+instead of waiting on the slow gateway and rolls back; the probe reports
+charge latency and errors as a vital.
 
 ### Go
 
@@ -192,6 +198,7 @@ changelog. Done so far:
 | **heal-k8s isolates** (kind 0.30, kindnet) | `HEALS_KIND_KUBECONFIG=<kubeconfig> go test -run TestIsolateOnKind -v ./internal/remedy` in `probes/heal_k8s`: for `deployment/checkout` and then one of its pods, traffic to and from checkout stopped while DNS still resolved and the other workload kept its own traffic; after rollback both directions worked again, no policy was left, a second rollback failed. `deploy/rbac.yaml` checked with `kubectl auth can-i`: networkpolicies create, delete, list only in the patient namespace, never update or patch. The cluster was deleted afterwards |
 | **Learning down the ladder** (`tools/dev/learning-demo.sh`) | An operator's approved, kept fix became a candidate, a human promoted it, and the next identical incident was proposed by the learned runbook, waited for approval and was kept; report and similar incidents printed by `mix healer.learning` (below) |
 | **Approvals** (`tools/dev/approvals-demo.sh`) | A level 3 reversible treatment listed by `heals approvals` and approved by one person with `heals approve` over TLS; a forward-only one approved by carol through the signed webhook callback and by alice through the CLI, bob (deny only) refused; both kept; the intent log verified (below) |
+| **A heal from a health contract** (`tools/dev/contract-demo.sh`) | Patient zero's payment gateway made slow, nothing crashing: the probe's `payments.charge` vital breached the p95 rule of its contract, the healer raised the breach as an incident, `patient_zero/slow_payments` ran `open_circuit` 8 s after the fault (level 2, auto), and the verification kept it on the contract's evidence: fresh readings, p95 0.95 ms against 250 ms (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
 
 ### Learning down the ladder, live
@@ -312,6 +319,52 @@ alice$ heals approve d2a52cba-3201-48de-9986-a99804ece74c --reason "poison messa
 The script stopped the healer and the receiver it started and removed its
 temporary secrets; no process was left running.
 
+### A heal from a health contract, live
+
+`tools/dev/contract-demo.sh` (app commit `d67bb47`), run on 12 Dec 2026
+against a real healer (its own database, `heals_contract_demo`) and patient
+zero on the dev machine. Patient zero's contract (config) is
+`charge_latency`: p95 of `payments.charge` above 250 ms over 30 s, and
+`charge_errors`: error rate above 0.5 over 30 s. The fault makes the
+gateway take 1 s, so charges time out at 300 ms; nothing crashes.
+
+```
+22:06:19 charges 31, p95 6.1 ms, timeouts 0, circuit closed
+22:06:22 injecting :slow_dependency (the gateway takes 1 s; charges time out at 300 ms)
+22:06:25 charges 27, p95 301.9 ms, timeouts 27, circuit closed
+22:06:28 charges 30, p95 301.3 ms, timeouts 30, circuit closed
+01:06:30.531 [info] heal_probe: treatment "a09427bb-…" step 0 ACTION_APPLY "open_circuit": OUTCOME_APPLIED
+22:06:31 charges 32, p95 301.6 ms, timeouts 26, circuit open
+22:06:34 charges 30, p95 0.0 ms, timeouts 0, circuit open
+…
+22:07:22 done; the fault is still on, the circuit open
+
+[info] healer: "patient_zero" contract rule "charge_latency" breached: "p95(payments.charge) > 250"
+[info] healer: "patient_zero" "patient_zero/slow_payments": auto (:level_2)
+
+ kind      | source                      | severity | signal_count
+ vital     | payments.charge             | info     |           13
+ vital     | mailbox.event_sink          | info     |           13
+ telemetry | patient_zero.payment.charge | warning  |           83
+ vital     | contract/charge_latency     | error    |            2
+ vital     | contract/charge_errors      | error    |            1
+
+ runbook                    | decision | state
+ patient_zero/slow_payments | auto     | kept
+
+kept {"verdict": "healthy", "rules": [
+  {"rule": "failures", "verdict": "healthy", "op": ">=", "threshold": 1, "value": 0, "samples": 0, "window_ms": 60000},
+  {"rule": "charge_latency", "verdict": "healthy", "op": ">", "threshold": 250, "value": 0.95, "events": 297, "samples": 6, "window_ms": 30000},
+  {"rule": "charge_errors", "verdict": "healthy", "op": ">", "threshold": 0.5, "value": 0, "errors": 0, "total": 297, "samples": 6, "window_ms": 30000}]}
+```
+
+The breach was seen about 8 s after the fault (one 5 s vitals interval
+and one 5 s watch round). The verification counted only the probe's own
+readings after the 10 s grace, and `charge_latency` needed readings in that
+window to be healthy. The script stopped the healer it started; no process
+was left running. (The `events` count printed as `297.0` in this run; app
+commit `0792445` prints whole counts as integers.)
+
 ### The Go SDK, live
 
 `tools/dev/sdk-demo.sh`: checkout with its payment gateway down reports each
@@ -331,9 +384,11 @@ SDK. Every order succeeded from then on, and the treatment was kept after the
 - **A treatment result sent while the link is down is lost.** The healer
   treats the step as unanswered and rolls back; redelivering results is
   planned. Probe-side undo data is in memory, so a probe restart loses it.
-- **Health contracts are the built-in v0 only** (crash or give-up in the
-  window); configurable contracts (OPA/Rego) and latency/error-rate vitals
-  are planned.
+- **Health contracts are native rules only.** The OPA/Rego adapter is an
+  interface without an implementation; contracts change only with a
+  restart; the SDKs send vitals by hand (no helper yet). Contract
+  evaluation is bounded but not yet measured against a large signal
+  history.
 - **Kubernetes tests use a fake clientset**; the real-cluster checks (signals,
   the rollback heal, isolation) are manual, on kind. A fake clientset doesn't
   enforce delete preconditions or NetworkPolicy; the kind run does.

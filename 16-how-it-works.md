@@ -103,6 +103,12 @@ A temporary child (a Task, say) that was killed or shut down on purpose is
 not a crash. Only a short form of the reason leaves the app: crash reports
 also carry process state and the last message, and those are never read.
 
+**Vitals.** With `vitals:`, `HealProbe.Vitals` sends one `vital` reading
+per vital every `vitals_ms` (5 s) for the health contract (8b): telemetry
+events summarised (count, errors, mean, a histogram), polled numbers, or a
+process's mailbox length. Counting is lock-free (ETS counters); only numbers
+leave the app.
+
 **Telemetry.** `HealProbe.TelemetryRules` attaches one handler per rule. The
 rule's `when/2` decides whether an event is a symptom; matching events become
 `telemetry` signals with only scalar measurements and metadata.
@@ -191,6 +197,7 @@ alerts. Default `127.0.0.1:7480`.
 | `POST /ingest/alertmanager` | Alertmanager webhook v4 (JSON) | One signal per **firing** alert labelled `heals_patient`; source = `alertname`; `heals_subject`, `heals_kind` optional; id = alert fingerprint + start time, so re-sends are stored once |
 | `POST /v1/logs` | OTLP/HTTP, protobuf or JSON | Log records with severity ERROR or above → `log` (FATAL → critical) |
 | `POST /v1/traces` | OTLP/HTTP, protobuf or JSON | Spans with status ERROR → `telemetry`; subject = exception type, else span name |
+| `POST /v1/metrics` | OTLP/HTTP, protobuf or JSON | Each gauge, sum or histogram data point → a `vital` reading named after the metric, for health contracts (8b); exponential histograms and summaries skipped |
 | `GET /healthz` | | `ok` |
 
 For OTLP the patient is the resource attribute `heals.patient`, else
@@ -394,9 +401,11 @@ Params from the healer arrive as JSON: string keys, and numbers as floats
 (`2` arrives as `2.0`). A remedy turns names into atoms only with
 `String.to_existing_atom/1`, so a treatment can never create an atom.
 
-### 8b. Health verdict (`Healer.Healing.Health`)
+### 8b. Health verdict and contracts (`Healer.Healing.Health`)
 
-The built-in contract, version 0:
+The verdict comes from the patient's **health contract**
+(`Healer.Healing.Contracts`; reference: [21-health-contracts.md](21-health-contracts.md)).
+Without one of its own, a patient has the built-in contract, version 0:
 
 | Condition | Verdict |
 |---|---|
@@ -404,10 +413,51 @@ The built-in contract, version 0:
 | A `crash` or `supervisor_gave_up` signal in the window (60 s) | `:degraded` |
 | Otherwise | `:healthy` |
 
-The window goes by when a failure **occurred** (`occurred_at`), not when it
+**Contracts are data**: per patient glob, in `config :healer, :contracts`
+and optionally a JSON file (`HEALS_CONTRACTS_FILE`), checked when the healer
+starts (a bad contract stops it, naming the contract, rule and field). Each
+contract is a list of named rules, and keeps the built-in rule unless it
+says `builtin: false`:
+
+```elixir
+%{patient: "patient_zero",
+  rules: [
+    %{name: "charge_latency", vital: "payments.charge", agg: :p95, above: 250, window_ms: 30_000},
+    %{name: "charge_errors", error_rate: "payments.charge", above: 0.5, window_ms: 30_000}
+  ]}
+```
+
+Rules: `count:` of signal kinds (optionally by source, subject, severity),
+`vital:` aggregated (`last`, `min`, `max`, `avg`, `sum`, `count`, `delta`,
+`increase`, `p50` to `p99`), `growth:` (a vital's delta, for a mailbox),
+`error_rate:` (errors over events, or two counters), `absent:` (no reading
+in the window), and `adapter:` (an external engine such as OPA, config
+only). Each compares with a number (`above`, `at_least`, `below`,
+`at_most`) over its window (1 s to 15 min).
+
+**The engine** (`Healer.Healing.Contract.Eval`) is pure and deterministic:
+a rule and the readings in its window give `:healthy`, `:degraded` or
+`:unknown` and the evidence (value, threshold, samples, window). The
+patient is `:degraded` if any rule is, else `:unknown` if any rule is, else
+`:healthy`. Readings are `vital` signals (source = the vital's name; data
+`value`, `count`, `errors`, a histogram in `bounds` and `buckets`,
+`cumulative` and `series`), read only as numbers within ±10^15, from the
+BEAM probe's `vitals:` (2a), an SDK, or OTLP metrics (2c). Bounded: the
+newest 1 000 readings a rule, 256 senders, 5 s for the whole evaluation
+(past it `:unknown`), 32 rules a contract.
+
+Each window goes by when a signal **occurred** (`occurred_at`), not when it
 arrived. So a crash from just before a fix that lands in the next batch
-doesn't count against the fix. `since:` narrows the window, which is how a
-treatment is verified.
+doesn't count against the fix. `since:` narrows every window but an
+`absent:` rule's, which is how a treatment is verified. The healer's own
+breach signals never count.
+
+**Breaches become incidents.** `Healer.Healing.Contract.Watch` evaluates
+the contract of each connected patient that has rules of its own every 5 s.
+A `degraded` rule raises a signal of kind `vital`, source
+`contract/<rule>`, the rule's severity and evidence, from the principal
+`healer:contract`, which no certificate or token can have; again every 30 s
+while it lasts. A runbook with `contract: "<rule>"` treats it (8c).
 
 ### 8c. Runbooks (`Healer.Healing.Runbooks`)
 
@@ -427,6 +477,14 @@ Data in `config :healer, :runbooks`. Each runbook has:
 
 A plaintext loopback probe (dev only) has no certificate, so it counts as
 either kind for its own patient.
+
+**A contract breach** (8b) is treated by a runbook with `contract:
+"<rule>"` instead of a kind, source and subject. It matches only an
+incident with the healer's own breach signal, and only while the rule is
+breached counting the runbook's `senders` alone, so a principal the
+runbook leaves out can't trigger it by feeding the rule. Patient zero's
+`patient_zero/slow_payments` runs `open_circuit` when `charge_latency` is
+breached.
 
 Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`.
 The first match wins. Patient zero's runbook: when
@@ -491,8 +549,12 @@ For each step, in order:
    - `REJECTED`, `FAILED` or no answer: roll back.
 
 After the last step comes a short grace (`grace_ms`, 10 s), then the settle
-window (30 s). The verdict counts only failures after the grace:
-`Health.verdict(since: applied_at + grace)`. The grace is there because a
+window (30 s). The verdict is the contract's, over signals after the grace
+from the runbook's senders and executor only:
+`Health.evaluate(since: applied_at + grace, senders: ...)`. For a contract
+breach the breached rule must also have readings in that window
+(`require:`): it has to be seen healthy, not just quiet. Every rule's
+evidence goes into the intent log with `kept` or `not_healthy`. The grace is there because a
 change takes a moment to take effect: a rollout replaces pods over a few
 seconds, and the old crashing pod can still report one more crash, which must
 not count as a relapse. `:healthy` keeps the treatment, anything else rolls it
@@ -768,6 +830,7 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_INGEST_TLS_CERT`, `HEALS_INGEST_TLS_KEY` | HTTPS for ingest |
 | `HEALS_INGEST_IP`, `HEALS_INGEST_PORT` | Ingest address (default 127.0.0.1:7480) |
 | `HEALS_INGEST_TOKEN` | Bearer token for ingest |
+| `HEALS_CONTRACTS_FILE` | Health contracts as JSON, after the config ones ([21](21-health-contracts.md)) |
 | `HEALS_ALLOW_VULNERABLE_OTP=1` | Run on an OTP below the floor (logged) |
 | `HEALS_DB_PORT` | Dev/test database port (default 5433) |
 | `HEALS_SIGNING_KEY` | Private treatment signing key file; without it the healer sees but can't act |
@@ -787,6 +850,11 @@ step deadline 15 s, cooldown 60 s per incident, budgets 3 per patient and 2
 per fingerprint in 10 min, per-patient `modes`, and `enabled` (off in tests
 unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 
+Health contracts (`config :healer, :contracts`, and `:contracts_file`);
+evaluation (`:contract_eval`): `max_samples` 1 000, `timeout_ms` 5 s; the
+watch (`:contract_watch`): `interval_ms` 5 s (off in tests), `repeat_ms`
+30 s, `max_patients` 1 000.
+
 Learning (`config :healer, :learning`): `enabled`, `auto_after` (`nil`:
 learned runbooks never graduate), `demote_window` 5 and `demote_after` 2,
 `cache_ms` 5 s for database runbooks, `max_pending_per_patient` 20, and
@@ -805,7 +873,7 @@ Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
 
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
-| Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Configurable health contracts (OPA/Rego) |
+| Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP logs, traces and metrics (protobuf/JSON); health contracts with native rules over signals and vitals ([21](21-health-contracts.md)) | An OPA/Rego contract adapter; contracts changed at runtime |
 | Kubernetes remedies: rollback, scale, restart, NetworkPolicy isolation, OpenFeature flag (flagd), scoped to the patient's label | ConfigMap revert |
 | Go admission library (`protocol/admission`), conformance-checked | Heal modes ([18](18-approvals-and-heal-modes.md)) |
 | Probe protocol 1.3: delivery acknowledgements, steps bound to one session | Treatment results redelivered after a reconnect |
