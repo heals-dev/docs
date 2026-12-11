@@ -15,7 +15,8 @@ nothing. Only then is the code pushed.
 | 1 | 11 Dec 2026 | app `af319ce`, sdk-go `b579503`, sdk-py `eee98a4`, sdk-rs `a0cd58d` | 35 findings, 4 primitives; all fixed |
 | 2 | 11 Dec 2026 | app `54c8fc7`, sdk-go `c655464`, sdk-py `7066151`, sdk-rs `9a09d38` | 15 findings, 1 primitive; all fixed |
 | 3 | 11 Dec 2026 | app `8e11625`, sdk-go `a03d019`, sdk-py `f3a1ab6`, sdk-rs `d480a7c` | 15 findings, 1 primitive; all fixed |
-| 4 | 11 Dec 2026 | after the run 3 fixes | in progress |
+| 4 | 11 Dec 2026 | app `96b8f3b`, sdk-go `1531c3d`, sdk-py `3df924c`, sdk-rs `e9eabcc` | 11 findings, 1 primitive; all fixed |
+| 5 | 11 Dec 2026 | after the run 4 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -170,6 +171,44 @@ nonce plus 16 random bytes of its own, and a probe drops any Welcome whose id
 doesn't start with its nonce. A session id is valid on one connection only.
 The healer refuses a Hello without a nonce, so probes and healer are updated
 together.
+
+## Run 4
+
+**What was audited.** The code with every run 3 fix merged: 23 units, the
+second check and the cross-unit pass. Nothing was refuted. The Go and Rust
+SDKs had no findings. One open question, whether the healer checks the
+patient a probe names against its certificate, was answered from the healer's
+code: it does, at the Hello and for every signal.
+
+### app
+
+| Severity | Finding | Fix |
+|---|---|---|
+| medium | A multi-patient probe was capped per patient it reported for, not as one sender | The probe link passes the sender (`probe:<id>`, or `patient:<name>` for a single-patient certificate) to triage |
+| medium | The OTLP protobuf limit didn't count fields the decoder doesn't know | Unknown fields, of any wire type and at any depth, count against the element budget |
+| medium | The probe deny lists (`HEALS_DENY_IDS`, `HEALS_DENY_SERIALS`) silently ignored an entry written after `, ` | Entries are trimmed; a malformed entry stops the healer from starting |
+| medium | A probe could open any number of sessions, each registering a Hello of up to 4 MiB | A Hello carries at most 64 remedies and 64 queries of bounded size; a sender has at most 1000 sessions; gRPC messages at most 2 MiB |
+| low | An incident's first and last seen times used the sender's unclamped clock | They use the clamped time |
+| low | The signal rate was per stream, so a reconnect refilled it | One rate per sender, shared by all its streams |
+| low | Signal de-duplication was per patient, so one sender could claim another's signal ids | Per sender and patient (additive migration) |
+| low | BEAM probe: a crash reason sent to the healer could carry process state | Only the reason's type leaves the app: the exception module or the leading atom |
+| primitive | BEAM probe: the supervision-tree query called children without checking they are supervisors | It looks inside supervisors only |
+| low | heal-k8s: one lock held across Kubernetes calls with no deadline, so one patient could stall the rest | The lock covers bookkeeping only; steps run one at a time per patient, validation has the remedy's deadline, and the previous-revision lookup is bounded |
+
+Found while fixing: the gRPC server counted every byte of a stream for its
+whole life and cut a healthy probe link after 4 MiB. The probe link has no
+such lifetime cap now; each message is capped, and volume is rate limited.
+
+### SDKs and probes
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| Python | low | A treatment slot stayed taken if the session ended before the treatment started | The worker starts before the task, and always frees its slot |
+| Python | low | Undo values were kept forever | At most 1000, each for 24 hours, oldest dropped first; a dropped one is refused as `invalid_params`. The same bound in every SDK and probe |
+
+The same review pass made all five executors (BEAM, heal-k8s, Go, Python,
+Rust) agree: a remedy's `validate` runs within the step deadline and a hang or
+crash refuses only that step, and an undo is used up when its rollback starts.
 
 ### Not changed
 
