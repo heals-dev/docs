@@ -275,6 +275,18 @@ become a way in.
    `candidate_rejected`, `runbook_retired`, `runbook_graduated` and
    `runbook_demoted` are intent log entries in the HMAC chain.
 
+For the operator:
+
+- **Database write access is runbook authorship.** Learned runbooks live in
+  the `runbooks` table. Anyone who can write the healer's Postgres can add or
+  change one, and a learned runbook in `auto` runs low-level reversible steps
+  without approval. Give the healer's database role to the healer only.
+- **Similar incidents span every patient.** `similar/2` searches incidents of
+  all patients, which is fine for an operator. Before Phase 3 gives it to an
+  agent that acts for one patient (`similar_incidents/2`), it must be scoped to
+  that patient.
+
+
 ## Configuration
 
 ```elixir

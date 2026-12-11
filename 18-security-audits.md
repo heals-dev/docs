@@ -402,6 +402,15 @@ for a while other patients' crash signals then name the pod instead of its
 Deployment, which delays a Deployment rollback. It needs pod-create rights in
 two patients' namespaces, and its effect is a delay, not a wrong action.
 
+## Phase 4 review
+
+Phase 4 (learning, `19-learning.md`) was written after run 15, so its change
+(app `16fde4a..7148f0c`) had its own security review with the skill's diff
+review mode: one reviewer over the whole change, then the gate. Result: no
+findings. Two notes went into `19-learning.md`: write access to the healer's
+database is now runbook authorship, and the similar-incident lookup must be
+scoped to one patient before an agent gets it.
+
 ## Summary
 
 | Runs | Findings fixed |
