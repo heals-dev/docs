@@ -86,14 +86,19 @@ today, start from checks that agree with the BEAM probe byte for byte.
 
 ## Polyglot playground
 
-`examples/polyglot-shop` runs on a local kind cluster with `patient_zero`:
+`examples/polyglot-shop` runs on a local kind cluster as one shop flow
+(orders → checkout → payments, then notifications) and heals live, at the
+root cause (`tools/dev/playground.sh`; built, see [20-playground.md](20-playground.md)):
 
-| Service | Language | Injectable faults | Expected heal |
+| Service | Language | Injectable faults | Heal |
 |---|---|---|---|
-| `checkout` | Go (SDK) | Bad deploy that panics on one input; slow database | Roll back the rollout; open a circuit |
-| `payments` | Python (SDK) | Poison message; slow provider | Quarantine the message; turn the provider flag off |
-| `notifications` | TypeScript (no SDK at first) | Memory leak, out-of-memory kills | Restart, then scale; later an SDK remedy |
-| `patient_zero` | Elixir (BEAM probe) | Crash loop, slow dependency, mailbox leak | As today |
+| `checkout` | Go (SDK, heal-k8s) | Payment gateway down; a bad deploy that crash-loops | Open a circuit; roll back the rollout |
+| `payments` | Python (SDK) | Poison message | Quarantine the message |
+| `notifications` | Rust (SDK; no TypeScript SDK yet) | Bad config push | Revert to the last known-good config |
+| `orders` | Elixir (BEAM probe, patient zero) | Crash loop | Quarantine the order, restart the subtree |
+
+Still planned: slow dependencies (circuit, flag), memory leaks (restart, then
+scale), a TypeScript service.
 
 Each fault is also an eval scenario (`12-evals.md`).
 

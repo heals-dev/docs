@@ -193,6 +193,8 @@ changelog. Done so far:
 | **Learning down the ladder** (`tools/dev/learning-demo.sh`) | An operator's approved, kept fix became a candidate, a human promoted it, and the next identical incident was proposed by the learned runbook, waited for approval and was kept; report and similar incidents printed by `mix healer.learning` (below) |
 | **Approvals** (`tools/dev/approvals-demo.sh`) | A level 3 reversible treatment listed by `heals approvals` and approved by one person with `heals approve` over TLS; a forward-only one approved by carol through the signed webhook callback and by alice through the CLI, bob (deny only) refused; both kept; the intent log verified (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
+| **The polyglot playground** (`tools/dev/playground.sh`, kind) | Four services in Go, Python, Rust and Elixir linked to the healer over mutual TLS, each with the principal its certificate proves; all five faults healed with no human and kept after the 30 s settle window: `open_circuit` (Go SDK), `quarantine_message` (Python SDK), `revert_config` (Rust SDK), `quarantine_message` + `restart_child` (BEAM probe), and a bad deploy rolled back by heal-k8s in the cluster. Intent log verified. Cluster, healer and images removed afterwards (below) |
+| **The shop flow: root cause, not symptoms** (`tools/dev/playground.sh`, kind) | Orders flow loadgen → orders → checkout → payments, plus notifications, over HTTP. Each of five faults cascaded: dependency symptoms in the services downstream of the fault, the end-to-end success rate dropping (lowest 73%, for the bad deploy). Exactly one treatment ran each time, on the root service, by its own runbook; it was kept, and the 10 s end-to-end window was back to 100% within 17 s of the fault (10–12 s for the app faults). Every dependency incident closed untreated, with a Scribe report (below) |
 
 ### Learning down the ladder, live
 
@@ -311,6 +313,119 @@ alice$ heals approve d2a52cba-3201-48de-9986-a99804ece74c --reason "poison messa
 
 The script stopped the healer and the receiver it started and removed its
 temporary secrets; no process was left running.
+### The polyglot playground, live (independent services)
+`tools/dev/playground.sh` (app commit `263736a`; SDKs at sdk-go `2bba223`,
+sdk-py `306ca45`, sdk-rs `ab1a194`), run on 12 Dec 2026 on macOS with Docker
+Desktop and kind v0.30.0 (Kubernetes v1.34.0), from `down` and an empty
+database. Details: [20-playground.md](20-playground.md). `up` took 48 s with
+the image build cache warm; the first build of all five images takes several
+minutes. It ended with every probe linked over mutual TLS:
+patient=checkout principal=patient:checkout probe=sdk-go remedies=open_circuit
+patient=payments principal=patient:payments probe=sdk-py remedies=quarantine_message
+patient=notifications principal=patient:notifications probe=sdk-rs remedies=revert_config
+patient=orders principal=patient:orders probe=beam remedies=quarantine_message,restart_child
+and OpenSSL against the healer: TLS 1.3, `TLS_AES_256_GCM_SHA384`, group
+`SecP384r1MLKEM1024` with the hybrid offer and `MLKEM1024` with pure ML-KEM;
+X25519, P-256, X25519MLKEM768 and TLS 1.2 refused; plaintext HTTP/2 not
+answered. Classical P-384 is accepted: it is in the healer's profile on
+purpose (CNSA 1.0 fallback); the probes never offer it. Then each fault
+(times UTC; `fault` prints the incident and the treatment's intent log):
+21:21:45.128  checkout       incident opened: crash payments-gateway checkout (error)
+21:21:45.360  checkout       proposed      checkout/payment_gateway_down     decision auto (level_2), executor patient:checkout
+21:21:45.378  checkout       applied       step 0 open_circuit in 0 ms
+21:22:25.389  checkout       kept          verdict healthy
+21:22:25.670  payments       incident opened: crash payments-consumer payments (error)
+21:22:26.153  payments       proposed      payments/poison_message           decision auto (level_2), executor patient:payments
+21:22:26.175  payments       applied       step 0 quarantine_message in 0 ms
+21:23:06.192  payments       kept          verdict healthy
+21:23:06.742  notifications  incident opened: crash notifications-sender notifications (error)
+21:23:06.790  notifications  proposed      notifications/bad_config          decision auto (level_2), executor patient:notifications
+21:23:06.795  notifications  applied       step 0 revert_config in 0 ms
+21:23:46.805  notifications  kept          verdict healthy
+21:23:47.621  orders         incident opened: crash Elixir.PatientZero.Orders.Worker (error)
+21:23:47.622  orders         incident opened: supervisor_gave_up Elixir.PatientZero.Orders.Supervisor (critical)
+21:23:47.664  orders         proposed      orders/orders_gave_up             decision auto (level_2), executor patient:orders
+21:23:47.670  orders         applied       step 0 quarantine_message in 0 ms
+21:23:47.675  orders         applied       step 1 restart_child in 0 ms
+21:24:27.688  orders         kept          verdict healthy
+21:24:28      checkout       deployed revision 2: RELEASE=v2 FAULT=crash
+21:24:32.006  checkout       incident opened: vital deployment/checkout readiness (warning)
+21:24:33.007  checkout       incident opened: crash deployment/checkout container/app (error)
+21:24:33.049  checkout       proposed      checkout/crash_loop_after_deploy  decision auto (level_2), executor probe:k8s
+21:24:33.066  checkout       applied       step 0 rollback_rollout in 4 ms
+21:25:13.077  checkout       kept          verdict healthy
+                             now: revision 3, RELEASE=v1, pod 1/1 Running, 0 restarts
+After each heal the service's own `/status` showed the fix: checkout's
+circuit open with 80 charges queued, payments' `poison_1` in the dead-letter
+list and the queue at 0, notifications back on config v1 with nothing
+queued, orders running with the poison order dead-lettered. heal-k8s linked
+for `checkout` on its first symptom, as `probe:k8s`. Every stored signal's
+sender was a principal proved by a certificate (`patient:checkout` 1,
+`patient:payments` 1, `patient:notifications` 1, `patient:orders` 5,
+`probe:k8s` 3; none `loopback:`), and `Healer.Healing.IntentLog.verify/0`
+returned `:ok` over the 27 entries. `down` deleted the cluster and the images
+and stopped the healer; the playground database and state directory were
+removed by hand.
+### The shop flow, live: root cause, not symptoms
+`tools/dev/playground.sh` (app commit `f161ed4`), run on 12 Dec 2026 on kind,
+from `down` and an empty database; how the flow and the faults work:
+[20-playground.md](20-playground.md). `up` took 60 s with the image build
+cache warm and ended with every hop in flow mode and orders succeeding end to
+end. The load generator placed 4 orders a second throughout. "e2e" is its
+last 10 s. The before numbers are 100% with p50 46–57 ms and p95 57–82 ms
+(the `poison` run started 10 s after the load did, so its window held 5
+orders). Times UTC.
+| Fault (injected) | Dependency symptoms | Root signal | Heal applied | e2e during (worst 10 s) | e2e back to 100% | Kept | All incidents closed |
+|---|---|---|---|---|---|---|---|
+| `poison` (21:48:11) | checkout → payments 12.935, orders → checkout 12.936 | payments crash 13.324 | `quarantine_message` 13.744 | 83%; 3 failed (checkout 2, payments 1); p95 2386 ms | 21:48:21 | 21:48:53 | 21:49:00 |
+| `bad_config` (21:49:03) | checkout → notifications 05.389 (8 signals) | notifications crash 06.654 | `revert_config` 07.109 | 100% ok, 8 confirmations pending; p95 174 ms | 0 pending at 21:49:18 | 21:49:47 | 21:49:53 |
+| `gateway` (21:49:54) | orders → checkout 54.737 | checkout crash 54.736 | `open_circuit` 55.073 | 95%; 2 failed at checkout | 21:50:06 | 21:50:35 | 21:50:40 |
+| `crash_loop` (21:50:42) | none (only loadgen calls orders) | orders crash + supervisor_gave_up 42.546 | `quarantine_message`, `restart_child` 42.829 | 98%; 1 failed at orders | 21:50:54 | 21:51:22 | 21:51:28 |
+| `bad_deploy` (21:51:29) | orders → checkout 31.212 (10 signals); heal-k8s readiness 34.085 | heal-k8s crash `deployment/checkout` 35.083 | `rollback_rollout` 35.148 (4 ms) | 73%; 10 failed at checkout; p95 1271 ms | 21:51:46 | 21:52:15 | 21:52:20 |
+Each fault produced exactly one treatment: the root service's runbook, run
+by its own probe (`patient:payments`, `patient:notifications`,
+`patient:checkout`, `patient:orders`, `probe:k8s`). No dependency incident
+was treated. For `poison` the dependency symptoms came 0.4 s before the root
+signal, while payments was still redelivering the message: it reports a
+poison message only after three failed deliveries. heals waited for that
+report and treated payments, not checkout or orders. For `crash_loop` the
+worker's crashes form a second incident of the same root, closed untreated:
+the treatment belongs to the supervisor's give-up.
+For `poison`, `fault` printed:
+21:48:12.935  checkout      incident a8cb9fe7 opened: vital dependency_degraded payments (warning)
+21:48:12.936  orders        incident ce0c888b opened: vital dependency_degraded checkout (warning)
+21:48:13      e2e 10 s:   6 placed,   5 ok ( 83%),   1 failed (at payments 1), ...
+21:48:13.324  payments      incident 9c9ee4ba opened: crash payments-consumer payments (error)
+21:48:13.726  payments      proposed      payments/poison_message  decision auto (level_2), executor patient:payments
+21:48:13.744  payments      applied       payments/poison_message  step 0 in 0 ms
+21:48:15      e2e 10 s:  24 placed,  21 ok ( 88%),   3 failed (at checkout 2, payments 1), ..., p50 238 ms, p95 2386 ms
+21:48:21      e2e 10 s:  39 placed,  39 ok (100%),   0 failed, ..., p50 65 ms, p95 1886 ms
+21:48:24      e2e 10 s:  40 placed,  40 ok (100%),   0 failed, ..., p50 56 ms, p95 94 ms
+21:48:53.763  payments      kept          payments/poison_message  verdict healthy
+21:49:00      every incident closed
+    incident  patient   kind source subject                       signals  status  treatment
+    a8cb9fe7  checkout  vital dependency_degraded payments              1  closed  none
+    ce0c888b  orders    vital dependency_degraded checkout              3  closed  none
+    9c9ee4ba  payments  crash payments-consumer payments                1  closed  payments/poison_message kept
+and the Scribe's reports. The root incident's, in part:
+# Incident report: `payments` `crash`
+- Kind: `crash`, source: `payments-consumer`, subject: `payments`
+- Outcome: **kept**
+### 1. `payments/poison_message`: kept
+- Executor: `patient:payments`; senders: `patient:payments`
+- Verification: healthy
+Each dependency incident's:
+# Incident report: `checkout` `vital`
+- Kind: `vital`, source: `dependency_degraded`, subject: `payments`
+- Outcome: **untreated**
+## Treatments
+None.
+After the run, the load generator's totals: 1013 orders placed, 997
+succeeded, 16 failed (14 at checkout, 1 at orders, 1 at payments), and 8
+orders whose confirmation stayed pending (from `bad_config`). `down` deleted
+the cluster and the images and stopped the healer. The playground database,
+state directory and kubeconfig were removed by hand, and no process or port
+was left.
 
 ### The Go SDK, live
 
