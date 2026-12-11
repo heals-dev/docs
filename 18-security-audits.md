@@ -16,7 +16,8 @@ nothing. Only then is the code pushed.
 | 2 | 11 Dec 2026 | app `54c8fc7`, sdk-go `c655464`, sdk-py `7066151`, sdk-rs `9a09d38` | 15 findings, 1 primitive; all fixed |
 | 3 | 11 Dec 2026 | app `8e11625`, sdk-go `a03d019`, sdk-py `f3a1ab6`, sdk-rs `d480a7c` | 15 findings, 1 primitive; all fixed |
 | 4 | 11 Dec 2026 | app `96b8f3b`, sdk-go `1531c3d`, sdk-py `3df924c`, sdk-rs `e9eabcc` | 11 findings, 1 primitive; all fixed |
-| 5 | 11 Dec 2026 | after the run 4 fixes | in progress |
+| 5 | 11 Dec 2026 | app `c25e6da`, sdk-go `7cf2d3f`, sdk-py `3cb90b1`, sdk-rs `27c3324` | 7 findings, 1 primitive; all fixed |
+| 6 | 11 Dec 2026 | after the run 5 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -209,6 +210,23 @@ such lifetime cap now; each message is capped, and volume is rate limited.
 The same review pass made all five executors (BEAM, heal-k8s, Go, Python,
 Rust) agree: a remedy's `validate` runs within the step deadline and a hang or
 crash refuses only that step, and an undo is used up when its rollback starts.
+
+## Run 5
+
+**What was audited.** The code with every run 4 fix merged: 23 units, the
+second check and the cross-unit pass. Nothing was refuted; the Rust SDK had no
+findings.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | The per-patient incident cap was shared by all senders, so an ingest token could fill a patient's slots and push its probe's signals into the overflow incident, where no runbook matches | The per-patient cap is counted per sender, and each sender has its own overflow incident |
+| BEAM probe | medium | A kill switch turned on at runtime was lost if the executor restarted | The switch belongs to the VM, not the executor; only `kill_switch(false)` turns it off |
+| BEAM probe | medium | A send that timed out (a healer withholding its HTTP/2 window) crashed the link and crash-looped the probe | A send that exits counts as a lost connection; every link (Go, Python, Rust too) now has a send deadline and reconnects |
+| BEAM probe | medium | A query whose args held a map entry without a value crashed the link | Decoding is total, and query args are converted in the query's own worker, so bad args fail only that query |
+| healer | low | `/healthz` read and decoded JSON bodies without a token check | Only the Alertmanager route parses JSON |
+| healer | primitive | The per-sender session cap was checked, then registered, so concurrent Hellos could exceed it | A session registers first, then counts, and backs out if over |
+| Go | low | The 64 KiB signal limit applied only when sending, so the buffer held signals of any size while the healer was away | Checked when a signal is buffered, in every probe and SDK |
+| Python | low | Refusal text from the healer was logged unescaped (log forging) | Every string from the healer is logged escaped and cut to 200 characters, in every probe and SDK |
 
 ### Not changed
 
