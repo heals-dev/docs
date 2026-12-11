@@ -18,7 +18,8 @@ nothing. Only then is the code pushed.
 | 4 | 11 Dec 2026 | app `96b8f3b`, sdk-go `1531c3d`, sdk-py `3df924c`, sdk-rs `e9eabcc` | 11 findings, 1 primitive; all fixed |
 | 5 | 11 Dec 2026 | app `c25e6da`, sdk-go `7cf2d3f`, sdk-py `3cb90b1`, sdk-rs `27c3324` | 7 findings, 1 primitive; all fixed |
 | 6 | 11 Dec 2026 | app `00ad193`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 2 findings, 1 primitive; all fixed. No SDK findings |
-| 7 | 11 Dec 2026 | after the run 6 fixes | in progress |
+| 7 | 11 Dec 2026 | app `7febea1`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 5 findings; all fixed |
+| 8 | 11 Dec 2026 | after the run 7 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -244,6 +245,20 @@ and its treatment signing key signs only `TreatmentStep`s.
 | healer | medium | The OTLP protobuf decoder merges a singular message field sent many times, which costs time quadratic in the repeats | A singular message field repeated in one message is refused before decoding |
 | healer | low | No total bound on the Hello data one sender's sessions keep | A Hello holds at most 64 KiB; a sender's sessions together at most 16 MiB (`max_hello_bytes_per_sender`); descriptors are stored once |
 | BEAM probe | primitive | While a delivery stalled, pushed signals piled up in the collector's mailbox | Past twice the buffer size, a push is dropped and counted |
+
+## Run 7
+
+**What was audited.** The code with every run 6 fix merged: 23 units, the
+second check and the cross-unit pass. One heal-k8s finding was refuted; the
+Python and Rust SDKs had none.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | OTLP copied an uncapped `service.name` into every record's source, so one request cost hundreds of normalisations of a long string | Patient and source are worked out once per resource, and the source is cut to 255 bytes reading at most a bounded prefix |
+| BEAM probe | medium | The probe turned on OTP crash reports for every logger handler but hid them only from the default one, so another handler of the host app could receive process state | No logger setting is changed: a filter hands crash reports to the probe and every other handler sees exactly what it saw before |
+| healer | low | A patient name with control characters was written raw into log lines | Every string a peer sends is logged quoted, escaped and bounded |
+| heal-k8s | low | Owner lookups ran for labelled pods in any watched namespace, before the patient check | The patient and namespace check comes first; lookups are cached for 10 s |
+| Go | low | A treatment step still queued when its session ended was run, and its result and undo lost | Refused as `replay`; the same fix in every SDK and probe |
 
 ### Not changed
 
