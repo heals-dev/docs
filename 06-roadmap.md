@@ -46,15 +46,15 @@ Then:
 - ✅ **Rollback** of reversible steps, newest first; `rollback_failed` and `interrupted` freeze the patient
 - ✅ **Policy gate**: verdict, offered remedies, frozen, budgets, flapping, autonomy modes, kill switch
 - ✅ **Runbooks as data**; probe executor with the eight admission checks. **Demo done:** patient zero heals a crash loop by itself (`tools/dev/heal-demo.sh`)
-- Configurable health contracts (OPA/Rego) with vitals: latency, error rate, mailbox growth
-- Approvals that reach people (console inbox, CLI, webhook, chat) and heal modes set through the SDK (in place, elsewhere first, dry run): proposed in [18](18-approvals-and-heal-modes.md); today: `Healer.Healing.approve/1`
+- ✅ **Health contracts** ([21](21-health-contracts.md)): per-patient rules over vitals and signals (counts, latency percentiles, error rate, growth, absent heartbeat), native evaluator for the verdict and verification, OTLP/HTTP metrics; OPA/Rego as an adapter interface (an OPA adapter later)
+- ✅ **Approvals that reach people** ([18](18-approvals-and-heal-modes.md), ADR-0013): exact-steps requests, named approvers with roles, one or two per patient and level, expiry; channels behind one interface: the `heals` CLI, signed webhooks with a signed callback; personal tokens and OIDC sign-in (device flow; Keycloak tested). Chat, email and a FIDO/biometric adapter (human-gate) later. Heal modes: see below and [22](22-trust-and-evidence.md)
 - Treatment results redelivered after a reconnect (today a lost result counts as no answer and rolls back)
 - Better grouping for generic exception types (Go's `*errors.errorString` would put unrelated errors in one incident)
 - ✅ **Kubernetes remedies**: roll back a rollout, scale, restart, each scoped to the patient's label; heal-k8s runs signed steps through the Go admission library (`protocol/admission`). **Demo done:** a bad deploy of checkout rolled back by itself on kind and verified
-- Kubernetes remedies still to come: isolate with a NetworkPolicy, revert a ConfigMap
+- ✅ NetworkPolicy isolation (`isolate_workload`, level 3, reversible, opt-in per cluster). Still to come: revert a ConfigMap
 - ✅ OpenFeature flag remedy: `set_flag` in heal-k8s, for flagd ConfigMaps (reversible, scoped to the patient); not yet run against a live flagd
 - ✅ **SDKs v0: Go, Python and Rust** (remedies, signals, acks, signed treatments, kill switch, dial-out with the heals TLS profile), each in its own repository (`heals-dev/sdk-go`, `sdk-py`, `sdk-rs`; ADR-0011) with the shared conformance vectors. The Go SDK drives the polyglot checkout example (`tools/dev/sdk-demo.sh`: a failing payment gateway healed by `open_circuit`).
-- `examples/polyglot-shop` on kind: checkout (Go), payments (Python), notifications (TypeScript), plus patient zero
+- ✅ **Polyglot playground** ([20](20-playground.md)): `examples/polyglot-shop` on kind, one order flow through orders (Elixir), checkout (Go), payments (Python) and notifications (Rust, as no TypeScript SDK yet); faults cascade and heals treats only the root service
 
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
 a poison message in payments is quarantined through the Python SDK.
