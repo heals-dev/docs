@@ -174,7 +174,8 @@ symptom into a wire signal (namespace and reason travel in `data`).
   may speak for.
 - **Flags.** `--healer`, `--kubeconfig`, `--namespace`, `--tls-cert`,
   `--tls-key`, `--tls-ca`, `--tls-server-name`, `--healer-key`,
-  `--kill-switch`, `-v`. The three TLS files go together: a partial set is a
+  `--kill-switch`, `--networkpolicy-enforced`, `--isolation-keep-egress`,
+  `-v`. The three TLS files go together: a partial set is a
   startup error, never a silent plaintext link. `--healer-key` takes
   comma-separated public key files of the healer to pin; without them the
   operator only watches and refuses every treatment. `--kill-switch` refuses
@@ -580,9 +581,43 @@ steps.
 | `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. |
 | `scale` | 2 | reversible | Sets `replicas` (a whole number, 0 to 50). The undo restores the previous count. |
 | `restart_rollout` | 1 | forward-only | Restarts every pod, like `kubectl rollout restart` (annotation `heals.dev/restartedAt`). |
+| `isolate_workload` | 3 | reversible | Cuts a deployment's or a pod's traffic with a NetworkPolicy, keeping DNS and allowed peers. The undo deletes exactly that policy. Waits for approval in `assist`. |
 
-All three are domain `infra`, blast radius `application`
+All are domain `infra`, blast radius `application`
 (`probes/heal_k8s/internal/remedy`).
+
+**Isolation.** `isolate_workload` takes `workload` (`deployment/<name>` or
+`pod/<name>`), optional `namespace`, `dns` (default true) and `allow_ingress`
+/ `allow_egress` rules.
+
+- It makes one NetworkPolicy, `heals-isolate-<id>`, in the patient's
+  namespace, governing ingress and egress. It selects a deployment's pods by
+  its selector plus `heals.dev/patient=<patient>` (the pod template must
+  carry it), or one pod by the label `heals.dev/isolation=<id>`, which it adds.
+  Host-network pods are refused: a policy doesn't apply to them.
+- Everything is denied except DNS to kube-dns, each `--isolation-keep-egress`
+  entry (`cidr:port[/protocol]`, such as the healer for the patient's own
+  probe) and the params' rules. A rule is one peer (`cidr`, or `namespace`
+  and/or `pods`) with up to 8 ports; up to 8 rules a direction. A rule
+  without a peer, an empty pod selector, a CIDR wider than /8 (IPv4) or /16
+  (IPv6), a non-canonical CIDR and unknown fields are refused.
+- The policy is labelled `app.kubernetes.io/managed-by=heal-k8s` and the
+  patient, annotated with the workload and id, and owned by the workload. A
+  workload already isolated is refused (at most 100 of heal-k8s's policies
+  are listed per namespace and patient; more is refused). Apply reads the
+  target again and checks its UID; a pod is labelled with a JSON Patch that
+  tests its UID and patient label, and if that fails the policy is deleted.
+- The undo deletes the policy only if its UID and id match, with UID and
+  resourceVersion preconditions, then removes the pod's label if it still
+  holds the id. It never changes or deletes another policy. Undo data is a
+  few names and ids.
+- A NetworkPolicy does nothing without a network plugin that enforces it, and
+  the API accepts one either way. heal-k8s can't tell, so it refuses every
+  isolation unless started with `--networkpolicy-enforced`.
+- RBAC (`probes/heal_k8s/deploy/rbac.yaml`): `list`, `get`, `create`,
+  `delete` on networkpolicies and `get`, `patch` on pods, bound with a
+  RoleBinding in each patient namespace only. RBAC can't limit delete to
+  heal-k8s's own policies; the UID and id checks do.
 
 **Patient scoping.** Params name the target as `workload: "deployment/<name>"`
 (the signal's source) and optionally `namespace`. A remedy only acts on a
@@ -702,7 +737,7 @@ learned runbooks never graduate), `demote_window` 5 and `demote_after` 2,
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
 | Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Configurable health contracts (OPA/Rego) |
-| Kubernetes remedies: rollback, scale, restart, scoped to the patient's label | NetworkPolicy isolation, ConfigMap revert, OpenFeature flag remedy |
+| Kubernetes remedies: rollback, scale, restart, NetworkPolicy isolation, scoped to the patient's label | ConfigMap revert, OpenFeature flag remedy |
 | Go admission library (`protocol/admission`), conformance-checked | Approval delivery and heal modes ([18](18-approvals-and-heal-modes.md)) |
 | Probe protocol 1.2 with delivery acknowledgements | Treatment results redelivered after a reconnect |
 | mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |

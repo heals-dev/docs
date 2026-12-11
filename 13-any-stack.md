@@ -8,7 +8,7 @@ services; they never write Elixir. Decision: [ADR-0008](adr/0008-any-stack-kuber
 
 | Where it plugs in | Signals it sees | Fixes it can apply | When |
 |---|---|---|---|
-| **Kubernetes** (an operator in the cluster) | Crash loops, out-of-memory kills, failing probes, events, rollout status | Roll back a deployment, restart or scale, isolate a pod with a NetworkPolicy, revert a ConfigMap | Seeing: built (`app/probes/heal_k8s`); acting: Phase 2 |
+| **Kubernetes** (an operator in the cluster) | Crash loops, out-of-memory kills, failing probes, events, rollout status | Roll back a deployment, restart or scale, isolate a pod with a NetworkPolicy, revert a ConfigMap | Seeing: built (`app/probes/heal_k8s`); acting: rollback, restart, scale and NetworkPolicy isolation built, the rest Phase 2 |
 | **OpenTelemetry / Prometheus** (data you already collect) | Error rates, latency, traces, logs, alerts forwarded from Alertmanager | None directly; this is how it sees any app, whatever the language | Built: Alertmanager webhook, OTLP/HTTP logs and traces (protobuf and JSON, gzip) |
 | **Feature flags** (the OpenFeature standard) | Flag changes that happened right before a problem | Turn a flag off: an in-app fix that needs no SDK | Phase 2 |
 | **SDKs** (Go, Python, Rust, then TypeScript, Java) | App-specific health checks | App-specific fixes such as quarantining a message, under the same remedy contract | Go, Python and Rust built (heals-dev/sdk-go, sdk-py, sdk-rs); TypeScript and Java in Phase 3 |
