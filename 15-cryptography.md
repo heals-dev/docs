@@ -13,7 +13,7 @@ estate, not an exception in the customer's inventory.
 | Use | heals uses | Standard |
 |---|---|---|
 | TLS version | **TLS 1.3 only** | advisory §2 (1.2 only where 1.3 is impossible; both ends are ours) |
-| TLS key exchange | **P-384 + ML-KEM-1024 hybrid** (`SecP384r1MLKEM1024`, RFC 10024), then P-384 | advisory §2; CNSA 2.0 ML-KEM-1024; CNSA 1.0 P-384 |
+| TLS key exchange | **ML-KEM-1024** on every probe and SDK link. The healer offers the P-384 + ML-KEM-1024 hybrid (`SecP384r1MLKEM1024`, RFC 10024), then ML-KEM-1024 alone, then P-384 for clients without ML-KEM (such as a database server). Probes and SDKs offer only ML-KEM-1024 groups and never fall back to P-384 | advisory §2; CNSA 2.0 ML-KEM-1024; CNSA 1.0 P-384 |
 | TLS cipher suite | **TLS_AES_256_GCM_SHA384** only | CNSA AES-256, SHA-384 |
 | TLS certificates | **ML-DSA-87**, or ECDSA P-384 with SHA-384 (RSA-3072 allowed) while a PKI can't issue ML-DSA | advisory §3–4, CNSA 2.0; CNSA 1.0 |
 | Treatment signatures | **ML-DSA-87** by default; ECDSA P-384/SHA-384 interim | CNSA 2.0; CNSA 1.0 |
@@ -27,7 +27,10 @@ treatments unless a probe explicitly allows it for legacy use.
 
 | Where | Algorithm today | Status | Next |
 |---|---|---|---|
-| Probe link (healer ↔ BEAM probe, heal-k8s) | TLS 1.3, hybrid ML-KEM-1024 key exchange, AES-256-GCM, ML-DSA-87 or P-384 certs | **Done** | — |
+| Probe link (healer ↔ BEAM probe, heal-k8s) | TLS 1.3, P-384 + ML-KEM-1024 hybrid only, AES-256-GCM, ML-DSA-87 or P-384 certs | **Done** | — |
+| Go SDK (`sdk-go`) | TLS 1.3, P-384 + ML-KEM-1024 hybrid only (Go `crypto/tls`) | **Done**; a server without it is refused | — |
+| Python SDK (`sdk-py`) | TLS 1.3, P-384 + ML-KEM-1024 hybrid or ML-KEM-1024 (grpclib over the standard `ssl` module; Python 3.15+, OpenSSL 3.5+) | **Done**; a server without them is refused, and an older Python is an error, never a downgrade | — |
+| Rust SDK (`sdk-rs`) | TLS 1.3, ML-KEM-1024 only (rustls on aws-lc-rs, which has no P-384 hybrid) | **Done**; a server without it is refused | — |
 | Treatment signing (healer → probes) | ML-DSA-87 (default), ECDSA P-384 | **Done**: the healer signs every treatment step (`Healer.Healing.Signer`, key file from `HEALS_SIGNING_KEY`, mode 0600); probes pin public key files (`HealProtocol.Keys`) and refuse anything else | Key rotation with overlapping keys; keys in an HSM or KMS |
 | Intent log | SHA-384 hash chain | **Done** (`Healer.Healing.IntentLog`, `verify/0`) | Signed checkpoints with ML-DSA-87 |
 | Probe identity | X.509, SPIFFE URI SANs, dev CA on P-384 or ML-DSA-87 (`HEALS_CERT_ALG=mldsa87`) | **Done** (dev CA); fails closed: under TLS a stream without a readable certificate reports for no one | Bring-your-own CA (cert-manager, SPIRE, Vault PKI) |
@@ -77,7 +80,13 @@ every Go binary with `govulncheck`.
 ## How it's verified
 
 - Real TLS handshakes in the healer's tests: TLS 1.2, X25519/P-256-only and
-  AES-128-only clients are refused; a hybrid-only client connects.
+  AES-128-only clients are refused; ML-KEM-512, ML-KEM-768 and
+  X25519MLKEM768 clients are refused; a hybrid-only client and a pure
+  ML-KEM-1024 client connect.
+- Each SDK's tests: a server that offers only P-384 is refused (Go, Python,
+  Rust); Python and Rust negotiate `MLKEM1024` against an ML-KEM-1024-only
+  server. Checked live against the healer's Erlang TLS: the Rust and Python
+  probes complete the handshake with a server offering only `mlkem1024`.
 - Go's test reads the negotiated group from the connection: `SecP384r1MLKEM1024`,
   with P-384 and with ML-DSA-87 certificates on both sides.
 - ML-DSA-87 mutual TLS in Erlang (`HealProtocol.TLSTest`); a peer that only
@@ -92,8 +101,6 @@ every Go binary with `govulncheck`.
 
 ## Open
 
-- **Crypto profile switch** for deployments that need classical-only TLS
-  (P-384 without hybrid): already possible by group order; to be made a setting.
 - **Weak-crypto detection** in heals itself (advisory §6): heals could report
   TLS endpoints in a customer's estate that still negotiate weak algorithms.
   A good fit for the security packs.

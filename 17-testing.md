@@ -167,7 +167,7 @@ changelog. Done so far:
 | Ingest demo | Alertmanager and OTLP payloads become incidents |
 | Introspection | `top_processes` finds patient zero's growing event-sink mailbox |
 | mTLS with a P-384 dev CA | The right patient connects; another patient is refused; plaintext is refused |
-| TLS handshakes with OpenSSL | TLS 1.2, X25519/P-256 and AES-128 refused; hybrid-only accepted; Go negotiates `SecP384r1MLKEM1024` |
+| TLS handshakes with OpenSSL | TLS 1.2, X25519/P-256 and AES-128 refused; hybrid-only and ML-KEM-1024-only accepted; Go negotiates `SecP384r1MLKEM1024`; the Rust and Python SDKs complete a handshake with a server offering only `mlkem1024` |
 | ML-DSA-87 PKI end to end | OpenSSL, the Go operator and a BEAM probe connect to the healer with ML-DSA-87 certificates on both sides; the operator's certificate claiming a patient it isn't allowed gets `not_authorized`. Found: Go reads only seed-only ML-DSA keys |
 | Postgres with TLS 1.3 only | The healer connects with TLS 1.3, AES-256-GCM, P-384 |
 | Official OpenTelemetry Go exporter | Protobuf with gzip, error span becomes an incident with hex trace id |

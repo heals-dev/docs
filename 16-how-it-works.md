@@ -320,7 +320,8 @@ mirrored in Go (`probes/heal_k8s/internal/link/tls.go`):
 
 - TLS 1.3 only; cipher suite `TLS_AES_256_GCM_SHA384` only.
 - Key exchange `secp384r1mlkem1024` (P-384 + ML-KEM-1024 hybrid) first, then
-  `secp384r1`.
+  `mlkem1024` (what the Rust SDK uses), then `secp384r1` for clients without
+  ML-KEM. Every heals probe and SDK offers only ML-KEM-1024 groups.
 - Certificate signatures: ML-DSA-87 first, then ECDSA P-384/SHA-384, RSA-PSS
   SHA-384. Go needs seed-only ML-DSA private keys.
 

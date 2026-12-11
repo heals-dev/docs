@@ -40,7 +40,8 @@ certificates, and Ed25519 for treatment signatures.
 - Requires Erlang/OTP 28.5.0.10+ (or 27.3.4.21, 29.2) linked with OpenSSL
   3.5+, and Go 1.27+. Go reads only seed-only ML-DSA private keys.
 - Classical-only peers can still connect over P-384, but nothing below P-384,
-  AES-256 or TLS 1.3.
+  AES-256 or TLS 1.3. No heals probe or SDK does: they offer only ML-KEM-1024
+  groups (amendment of 11 Dec 2026).
 
 ## Amendments
 
@@ -48,3 +49,17 @@ certificates, and Ed25519 for treatment signatures.
   them; the earlier "waiting on TLS stacks" was not checked). TLS for HTTP
   ingest and the database. The OTP security floor, after the Erlang/OTP
   advisories of 24 November and 9 December 2026.
+
+### 11 Dec 2026: ML-KEM-1024 on every SDK
+
+heals is CNSA 2.0 compliant by default on every probe link, the SDKs
+included. The healer now also accepts pure `mlkem1024`, after the hybrid,
+because rustls has no P-384 + ML-KEM-1024 hybrid; the Rust SDK offers
+ML-KEM-1024 alone. The Python SDK moved from grpcio, whose bundled BoringSSL
+can't be given groups and settled on P-384, to grpclib over the standard
+`ssl` module (Python 3.15+, OpenSSL 3.5+), and offers the hybrid and
+ML-KEM-1024. The Go SDK, the Kubernetes operator and BEAM probes offer only
+the hybrid. No probe or SDK falls back to P-384; the healer keeps P-384 last
+for clients without ML-KEM, such as a database server. Groups below CNSA 2.0
+strength (ML-KEM-512, ML-KEM-768, X25519MLKEM768) are refused, with tests.
+The opt-in X25519MLKEM768 setting considered for Rust was not built.
