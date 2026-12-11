@@ -83,6 +83,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
 ### healer — 378 tests, 96.4% coverage (as of app commit `0792445`, branch `contracts`; the table lists the main suites)
+### healer — 369 tests, 96.2% coverage (as of app commit `2dbe643`, branch `oidc`; the table lists the main suites)
 
 | File | Proves |
 |---|---|
@@ -101,7 +102,8 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `learning/ladder_test.exs` (2) | Learning end to end over real gRPC with a real `HealProbe`: an incident no runbook treats; an operator's proposal waits for approval (`operator_proposed`), is approved and kept, and becomes a candidate with the exact trigger and scope; nothing becomes a runbook without a named human; after promotion the next identical incident is proposed by the learned runbook and still waits for approval (`learned_assist`) with advice from the first; its run goes to the runbook's record, not a new candidate; both reports are written; the intent log verifies. A treatment rolled back in its settle window never becomes a candidate |
 | `learning/learning_test.exs` (42) | **Candidates**: only kept (never rolled back, frozen, denied, unapproved or a runbook's own run); never when any sender of the incident is outside the treatment's senders, nor from signals alone, an overflow incident or steps not all applied; evidence and pending candidates capped; a promoted trigger takes no more. **Promotion**: `by` required and never `heals`; exact scope copied; config names never taken; rejected stays rejected; retired never matches; names keep only safe characters. **Learned runbooks**: exact match, config first, the cache (TTL, invalidation, a database that can't be read); demotion after 2 of 5; graduation off by default, after n kept in a row when on, never at level 3, forward-only or before the last change; config runbooks' records. **Gate**: `tighten` only ever turns auto into approve. **Operator proposals**: every input checked, a raising one doesn't take the healer down. **Scribe**: written once; update, delete and a second summary refused by the database; outcomes; a peer's backticks, newlines and pipes stay in one code span. **Similar**: tiers and scores, outcomes, advice wording, bounded by limit, window, scan and text size. **Server**: startup sweep, a bad event, disabled. **CLI and Mix task** |
 | `approvals/approvals_test.exs` (23) | **Rules**: one approver for reversible level 3, two for forward-only and level 4, per patient glob, clamped; the steps hash covers id, patient, executor, level, steps and params in any key order. Refusals: wrong role, deny-only can't approve, unknown approver, no `by`, deny without a reason, self-approval, the same person twice, a stale hash. A changed treatment or a changed or retired runbook voids the request; an expired one never runs (on answer or by sweep); bounds per patient and in total deny with `approval_queue_full`; orphan treatments get a request; the gate's recheck at the last approval leaves earlier approvals in place. Intent log order (`approval` before `approved` before `apply_intent`) and `verify/0`; a pending request blocks re-proposals for its incident; the kill switch is logged first; a raising answer doesn't take the healer down |
-| `approvals/approvers_test.exs` (9) | Globs and roles; role parsing refuses junk and scoped `kill_switch`; save validates, is bounded (1000) and audited; tokens: format, only a PBKDF2 hash stored (redacted in inspect), wrong secret, unknown credential, rotation revokes, revoke and disable take effect, no token in the intent log; pluggable identity methods; `mix healer.approvers` |
+| `approvals/approvers_test.exs` (9) | Globs and roles; role parsing refuses junk and scoped `kill_switch`; save validates, is bounded (1000) and audited; tokens: format, only a PBKDF2 hash stored (redacted in inspect), wrong secret, unknown credential, rotation revokes, revoke and disable take effect, no token in the intent log; pluggable identity methods (one that doesn't say its method is not taken); `mix healer.approvers` |
+| `approvals/oidc_test.exs` (27) | Against a local fake OpenID provider (`Healer.FakeIdP`: keys it makes, discovery, a JWKS it rotates, the device flow, over http or https with a test CA). **JWT**: RS256, RS384, PS256, ES256, ES384, ES512 and EdDSA verify; another key, a changed payload or signature fail; `none`, `HS256/384/512` (also an HMAC keyed with the public JWK) and `crit`/`jku`/`jwk`/`x5u`/`x5c` headers refused; malformed and oversized tokens; keys must fit (`kty`, `crv`, `alg`, `use`, `key_ops`, sizes, RSA under 2048 bits refused); ECDSA signatures of the wrong size or zero. **Claims**: wrong `aud`, `azp`, unknown or missing `iss`, expired (skew honoured), `nbf` and `iat` in the future, too old, missing or non-numeric times, bad `sub`, an access token where an ID token is expected and the reverse, nonce. **Keys**: an unpublished `kid`, no `kid` with one or two fitting keys, a `kid` of the wrong kind, a forged signature; **kid rotation** picked up with one fetch, made-up `kid`s don't refetch within the interval; TTL refetch, stale keys while the provider is down, then refused; discovery naming another issuer; JWKS over `max_keys`; https with the pinned CA, another CA refused, http JWKS for an https issuer refused; not JSON, not an object, too large, slow, 404. **Mapping**: **unknown subject refused**, revoked link, disabled approver; a new personal token keeps the link; email off by default, then only `email_verified: true` in an allowed domain; **group roles off by default**, then added for that request only, never stored, never making an approver; links unique, checked and audited; `mix healer.approvers oidc`. **Config**: every bad provider stops the healer. **API**: the **device flow** against the fake provider, then the ID token on `whoami` and `approve` next to a personal token; the intent log's `approval` entries name the issuer and subject, or the token's credential, and hold no token; refused OIDC tokens count as failed attempts; rate limit per identity |
 | `approvals/router_test.exs` (15) | The API: no token, wrong token, throttled failures (a valid token still passes), revoked token; whoami; list and show only patients the approver has a role for (`404` otherwise, nor answerable); approve needs and checks the hash; deny needs a reason; partial approvals, expired (`410`), policy refusals (`409`); body cap and JSON; rate limits per token and per address; the kill switch role; API and IEx share the rules; plaintext only on loopback |
 | `approvals/webhook_test.exs` (17) | Config refusals (short or equal secrets, http off loopback, bad ids, patients, CA file, duplicates; JSON file). Deliveries to a real local receiver: signature verified as documented, no secrets in the body, update events, only the webhook's patients, retries with the same delivery id then giving up, bounded queue, unreachable and https errors. Callbacks: a relayed approval counts; refused for a wrong secret, malformed or missing signature, unknown webhook, old or future timestamp, malformed fields, unknown approver, approver who didn't opt in, wrong role, patient outside the webhook's scope, stale steps, deny without a reason, a **replayed nonce**, a webhook with no callback secret, nonce table full; relays alone can't complete a two-person request; per-webhook rate limit |
 | `healing/contracts_test.exs` (17) | **Health contracts as data**: every rule type from config (atoms) and from a file (strings); 47 refusals, each naming the contract, rule and field (unknown keys, names, windows, comparisons, aggregations, kinds, severities, `contract/` names, adapter modules, adapters from a file, duplicate and built-in names, more than 32 rules or 256 contracts); the file read, bounded at 1 MiB and checked like config; first glob wins, globs without regular expressions. **The engine**: every aggregation; an empty window is the rule's `missing` or what the caller requires; peer values only as numbers within ±10^15; histogram percentiles merged and interpolated, mismatched bounds left out, bad histograms ignored; cumulative series by increase with resets; error rates from one vital or two counters; counts and absences; degraded outweighs unknown |
@@ -109,7 +111,19 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `ingest/otlp_metrics_test.exs` (4) | OTLP metrics: gauges, sums and histograms become vital readings (value, histogram, cumulative, a series hash and no attributes); protobuf stored and read by a contract, for ingest senders only; JSON numbers as OTLP writes them, NaN, too-long integers, values past 10^15, bad histograms, unnamed metrics, summaries and exponential histograms skipped and counted; the item limit before decoding; `partial_success` |
 | `healing/edges_test.exs` (5) | A step no probe can take times out and rolls back; an executor crash leaves the treatment `interrupted`; treatments left mid-flight are interrupted at startup; approving something not waiting; no signing key, no signing |
 
-### heals CLI — 15 tests, 99% coverage
+### heals CLI — 21 tests, 97% coverage
+
+`apps/heals_cli/test/login_test.exs` (6): `heals login` against a fake
+provider: the device flow (code shown, polling at the interval, slower after
+`slow_down`), the session saved 0600 in a 0700 folder with no temporary file
+left and no token printed; API calls send its ID token, a personal token
+wins; refresh when it expires within a minute (rotated or kept refresh
+token), refused refreshes, no refresh token; `access_denied`,
+`expired_token`, the code running out, provider errors with control
+characters stripped; discovery naming another issuer, no device or token
+endpoint, an ID token from another issuer or client, expired, or with
+another nonce; `--send access_token`; `logout`; TLS to the provider (system
+or pinned CA, TLS 1.3, plain http only to loopback).
 
 `apps/heals_cli/test/cli_test.exs`: usage and exit codes; the token from a
 file (warning when others can read it) or the environment, never a flag;
@@ -479,6 +493,98 @@ readings after the 10 s grace, and `charge_latency` needed readings in that
 window to be healthy. The script stopped the healer it started; no process
 was left running. (The `events` count printed as `297.0` in this run; app
 commit `0792445` prints whole counts as integers.)
+
+### OIDC sign-in, live
+
+`tools/dev/oidc-demo.sh` (app commit `2dbe643`, branch `oidc`), run on 12 Dec
+2026 against **Keycloak 26.8.2 in Docker**
+(`quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c2...`), published on
+`127.0.0.1:7492` only, https with the dev P-384 certificate, a throwaway
+realm imported at start: a public client `heals-cli` with the device grant
+and a group-membership mapper (`groups` claim), users alice, bob (group
+`oncall`) and mallory with random passwords made for the run, a random
+bootstrap admin. Keycloak signed with RS256. The healer runs in its own
+database (`heals_oidc_demo`), approvals API on `https://localhost:7490`,
+OIDC on for the realm with Keycloak's CA pinned, `map_by` subject then
+verified email (`example.com`), and `HEALS_OIDC_GROUP_ROLES=oncall:oidc_demo=approve`.
+Approvers: alice (`oidc_demo=approve`, linked to her Keycloak subject) and
+`bob@example.com` (stored role `*=deny` only); mallory is no approver. The
+script signs each person in at Keycloak's device page and grants consent as
+a browser would. Settle window shortened to 3 s.
+
+```
+starting Keycloak (quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43) on 127.0.0.1:7492
+provider up: https://localhost:7492/realms/heals
+
+== approvers (mix healer.approvers)
+Saved: alice (oidc_demo=approve).
+Linked: alice signs in as 6f1c9a52-0d0e-4a1b-9c55-a11ce0000001 at https://localhost:7492/realms/heals.
+Saved: bob@example.com (*=deny).
+alice  "Alice"  enabled  roles: oidc_demo=approve  relays:   active tokens: 0  oidc: https://localhost:7492/realms/heals|6f1c9a52-0d0e-4a1b-9c55-a11ce0000001
+bob@example.com  "Bob"  enabled  roles: *=deny  relays:   active tokens: 0
+
+alice$ heals login --issuer https://localhost:7492/realms/heals --client-id heals-cli --idp-ca $certs/ca.crt
+  To sign in, open https://localhost:7492/realms/heals/device?user_code=ODZE-WKTG
+  and enter the code: ODZE-WKTG
+  Waiting...
+  (in a browser, alice opens the page, signs in at the provider and grants access)
+  provider: Device Login Successful
+  Signed in to https://localhost:7492/realms/heals as alice@example.com. Session saved in .../sessions/alice.json (mode 0600).
+
+bob$ heals login ...           (the same: Device Login Successful, bob@example.com)
+mallory$ heals login ...       (the same: Device Login Successful, mallory@example.com)
+
+session files:
+  -rw-------@  alice.json
+  -rw-------@  bob.json
+  -rw-------@  mallory.json
+22:11:29  probe linked: oidc_demo, remedy failover_db (L3, reversible)
+22:11:29  == the primary database fails: a level 3 reversible treatment waits for one approver
+22:11:29  treatment 7a382cb3-d061-4ea0-9252-92b3707bec93: awaiting_approval (The primary database is down: fail over to the replica. (needs_approval))
+22:11:29  mallory signed in at the provider too, but she is no approver
+
+mallory$ heals whoami
+  refused (401): the token was not accepted (wrong, revoked or expired; or your OIDC identity is not linked to an approver)
+
+22:11:30  alice: linked by her subject at the provider
+
+alice$ heals whoami
+  alice (Alice)
+    roles: oidc_demo=approve
+    signed in: oidc 6f1c9a52-0d0e-4a1b-9c55-a11ce0000001 at https://localhost:7492/realms/heals
+    kill switch: off
+
+22:11:30  bob: mapped by his verified email; stored role *=deny, the group oncall adds oidc_demo=approve
+
+bob$ heals whoami
+  bob@example.com (Bob)
+    roles: *=deny oidc_demo=approve
+    signed in: oidc 6f1c9a52-0d0e-4a1b-9c55-b0b000000002 at https://localhost:7492/realms/heals
+    kill switch: off
+
+bob$ heals approvals
+  270f699e-2031-4086-bab5-5ff4a387d30f  oidc_demo  level 3 reversible  failover_db  approvals 0/1  expires 2026-12-11T22:41:29.563919Z
+
+bob$ heals approve 270f699e-2031-4086-bab5-5ff4a387d30f --reason "replica is healthy, failing over"
+  Approving:
+    step 1       failover_db {}  (reversible, level 3, blast radius application)
+    steps hash 3cd2bfc059ea24800c53f8fbcaf5811909961997f7cbc82cf0e0e5d1305cfa2349ff9d6a33d397f96c434a386111a1a4
+  Approved: the treatment starts now.
+
+22:11:35  treatment 7a382cb3-d061-4ea0-9252-92b3707bec93: kept; database ok
+22:11:35  intent log `approval`: by bob@example.com, channel api, auth {"credential":"email:bob@example.com","issuer":"https://localhost:7492/realms/heals","method":"oidc","subject":"6f1c9a52-0d0e-4a1b-9c55-b0b000000002","via":"email"}
+22:11:35  intent log verifies: :ok
+
+healer log: 01:11:30.115 [info] approvals: OIDC token refused: :unknown_subject
+```
+
+No token appeared in any output. The script removed the Keycloak container
+(it has no volumes), stopped the healer and every `heals login` it started,
+and deleted the realm file, passwords and sessions; no process or container
+was left. The same script with `HEALS_DEMO_IDP=dev` (the tiny provider
+`tools/dev/oidc_idp.exs`, ES256, no Docker) gave the same outcome the same
+day: mallory refused, alice by subject, bob by email approving with the
+`oncall` role.
 
 ### The Go SDK, live
 
