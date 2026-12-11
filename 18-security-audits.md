@@ -21,7 +21,8 @@ nothing. Only then is the code pushed.
 | 7 | 11 Dec 2026 | app `7febea1`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 5 findings; all fixed |
 | 8 | 11 Dec 2026 | app `6894e01`, sdk-go `4bd5d71`, sdk-py `9712216`, sdk-rs `1aae384` | 4 findings, 2 primitives; all fixed |
 | 9 | 11 Dec 2026 | app `c9bbea4`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 5 findings; all fixed. No SDK findings |
-| 10 | 11 Dec 2026 | after the run 9 fixes | in progress |
+| 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); fixes in progress. No SDK findings |
+| 11 | | after the run 10 fixes | next |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -307,9 +308,223 @@ the ReplicaSet controller would give it, and a symptom drives a
 Deployment-level remedy only when min(2, replicas) such pods report it within
 10 minutes. Until then it counts for the pod alone.
 
+## Run 10
+
+**What was audited.** The code with every run 9 fix merged: 23 units, the
+second check and the cross-unit pass. The three SDKs had no findings, for the
+second run in a row. One app finding was refuted (the failed-token table, as in
+run 6).
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | high | Probe-link messages are decoded by a protobuf library that merges a repeated singular field by appending, so one 2 MiB message from a probe costs the shared healer quadratic CPU | In progress: one pre-decode check in `heal_protocol` (the OTLP check from run 6, made shared) on every probe-link message |
+| BEAM probe | medium | The same in the other direction: a healer peer could burn the patient's CPU | In progress: the same check on every healer message |
+| BEAM probe | medium | Healer messages could pile up in the gRPC stream process while the link was stalled | In progress |
+| healer | low | A lost wakeup in incident coalescing could stop healing from reconsidering an incident | In progress |
+| heal-k8s | low | One quorum vote table for all patients, so one patient's pods could evict another's votes | In progress: per patient |
+| heal-k8s | low | One owner-lookup budget for all patients | In progress: per patient, under the global cap |
+
 ### Not changed
 
 Facts the audit could not decide from the code, for the operator: the
 deployed proxy in front of HTTP ingest, the database's own roles (the intent
 log is append-only by trigger, and an owner role can still drop a trigger),
 and where the intent log's head is anchored outside Postgres.
+
+## Fix commits
+
+Every fix is a commit in the repository it changes. For each run, the list is
+every commit between the code that run audited and the code the next run
+audited, so it is the complete set of changes the next run reviewed. App
+commits are SHA-1; SDK commits are SHA-256. Hashes are shortened to 10
+characters.
+
+### Run 1
+
+**app**
+
+- `cdecd0e540` TLS: healer accepts pure ML-KEM-1024; probes offer ML-KEM-1024 only
+- `72ee9345e9` heal_probe: bound treatments in flight, refuse reused query ids, clamp heartbeat
+- `db1305fcb2` heal-k8s: patients bound to namespaces; links only for configured patients
+- `78b2d66e9f` Healer: fix the audit findings in ingest, healing, triage and the intent log
+- `c91305080f` Probes: no replay after a restart; healer identity pinned; plaintext only to loopback
+- `54b6ad96b5` Admission: no skew on the nonce-store bound
+- `54c8fc793f` Healer refuses a step timeout longer than probes admit (300 s)
+
+**sdk-go**
+
+- `738395d04c` TLS: P-384 + ML-KEM-1024 hybrid only (CNSA 2.0); Go logo in README
+- `931c7a0875` Bound treatments in flight, valid UTF-8 on the wire, plaintext only to loopback
+- `f2b17c89de` README: steps run one at a time, at most 4 in flight
+- `3310debca7` No replay after a restart; the healer's identity is pinned
+- `c655464635` Admission: no skew on the nonce-store bound (vectors synced)
+
+**sdk-py**
+
+- `62267f262e` sdk-py: grpclib transport with ML-KEM-1024 key exchange (CNSA 2.0)
+- `656b97d3d5` README: official Python logo and trademark note
+- `bf0f37268b` No replay after a restart; the healer's identity is pinned
+- `7066151ca8` Admission: no skew on the nonce-store bound (vectors synced)
+
+**sdk-rs**
+
+- `19bfc80ae4` TLS: ML-KEM-1024 only (CNSA 2.0); Rust logo in README
+- `d9a13c907e` Bound treatments in flight, plaintext only to loopback
+- `9a09d38c93` No replay after a restart; the healer's identity is pinned
+
+### Run 2
+
+**app**
+
+- `e0c9f51b79` Audit run 2: fix every finding in app
+- `8e11625147` Protocol 1.3: every signed step is bound to its session
+
+**sdk-go**
+
+- `93c5901fd9` Busy refusals inline; a late remedy keeps its undo; undo used once
+- `a03d019577` Protocol 1.3: a step runs only on the session it was issued for
+
+**sdk-py**
+
+- `b073352d63` Undo used once; validate within the deadline; kill switch never waits
+- `f3a1ab6dad` Protocol 1.3: a step runs only on the session it was issued for
+
+**sdk-rs**
+
+- `d480a7c66d` Protocol 1.3: a step runs only on the session it was issued for
+
+### Run 3
+
+**app**
+
+- `27edf854cf` OTLP ingest: resource attributes converted once; every element counted on the wire
+- `8c2a69c426` Ingest lockout: a valid token from a throttled address gets through
+- `b20004c747` Intent log: probe-sent strings are made storable; a bad entry never crashes the log
+- `444ffb4d59` Triage: a cap per sender, so one sender can't fill the global cap
+- `72975ddd7c` Ingest: a rate per sender, for requests and for signals
+- `947dde4636` Executor: a step with no answer is unknown, never silently rolled back
+- `6e454c8b1e` heal-k8s: a pod's source is its workload only as the API confirms it
+- `054a9ec111` Ingest: flatter OTLP collect and authorize (credo strict)
+- `96b8f3bdc6` Session ids belong to one connection; every probe link bounded
+
+**sdk-go**
+
+- `1531c3d373` Session ids belong to one connection; the link is bounded
+
+**sdk-py**
+
+- `3df924c3fe` Session ids belong to one connection; the link is bounded
+
+**sdk-rs**
+
+- `e9eabcc7a7` Session ids belong to one connection; the link is bounded
+
+### Run 4
+
+**app**
+
+- `567a916bc6` Triage: an incident's first and last seen times use the clamped signal time
+- `65ebc90bf9` Triage: a multi-patient probe counts as one sender
+- `a0d765c155` Probe link: one signal bucket per sender, and a cap on its sessions
+- `4b05999d2a` Ingest: unknown OTLP fields count against the element budget
+- `d58627d6e9` Triage: a signal id is unique per sender, not per patient alone
+- `198aa7fe46` Probe link: bound the Hello, and a sender's sessions across patients
+- `02dec99770` Probe link: deny lists trim their entries and refuse bad ones
+- `2610879317` Probe link: a stream isn't cut after 4 MiB of traffic
+- `acbb4c5349` heal_probe and heal-k8s: crash reasons, supervision queries, executors
+- `c25e6dab4b` heal_probe and heal-k8s: an undo is used up when its rollback starts
+
+**sdk-go**
+
+- `7cf2d3f63d` Undo values are bounded; Validate runs within the deadline
+
+**sdk-py**
+
+- `3cb90b191c` Treatment slots and undo values are bounded
+
+**sdk-rs**
+
+- `cbd53ca9a1` Undo values are bounded by count and age
+- `27c3324250` Validate runs within the deadline; an undo is used up when rollback starts
+
+### Run 5
+
+**app**
+
+- `b77ef8f266` Healer triage: the per-patient incident cap counts per sender
+- `c99652dffc` Healer ingest: /healthz never reads a request body
+- `66ec4b8c01` Healer probe link: the per-sender session cap holds under concurrent Hellos
+- `00ad19306b` heal_probe, heal-k8s, probelink: fail-safe kill switch, total decoding, bounded sends and logs
+
+**sdk-go**
+
+- `3acba1a927` Bound sends and signals at enqueue; log healer strings quoted
+
+**sdk-py**
+
+- `11887e1981` Peer text is logged quoted; stalled sends reconnect; oversized signals aren't buffered
+
+**sdk-rs**
+
+- `9803acd379` Oversized signals are dropped when reported; stalled sends reconnect; peer text is logged escaped
+
+### Run 6
+
+**app**
+
+- `d343b7714f` Healer ingest: refuse a singular OTLP message field repeated in one message
+- `a00b577691` README: note the OTLP singular-field rule
+- `c50a62f474` Healer probe link: bound Hello data per Hello and per sender; keep descriptors once
+- `7febea1950` heal_probe: bound the Collector's mailbox while a delivery is stalled
+
+### Run 7
+
+**app**
+
+- `6894e01bb6` Fix run-7 audit findings: OTLP source cap, SASL scope, log escaping, k8s lookups, queued steps
+
+**sdk-go**
+
+- `4bd5d714ba` A step still queued when its session ends is refused, not run
+
+**sdk-py**
+
+- `9712216626` A step still queued when its session ends is refused, not run
+
+**sdk-rs**
+
+- `1aae384f07` A step still queued when its session ends is refused, not run
+
+### Run 8
+
+**app**
+
+- `c6a1a9b30c` Fix run-8 audit findings: probe stream limits, owner lookup budget, forged pods, nonce spend
+- `c9bbea412f` Probe message bucket is per sender; probelink batch test no longer timing-bound
+
+**sdk-go**
+
+- `dbcb71aa91` A refused treatment step spends its nonce
+
+**sdk-py**
+
+- `2ca26cdc16` A remedy ending with a BaseException fails; a refused step spends its nonce
+
+**sdk-rs**
+
+- `9524d32e9a` A refused treatment step spends its nonce
+
+### Run 9
+
+**app**
+
+- `0e67861844` OTLP/JSON times: refuse digit strings longer than a u64
+- `aea155ca59` heal-k8s: a Deployment symptom needs a quorum of its current pods
+- `d170edc947` Flapping budget is counted per patient and fingerprint
+- `6d717a4d4b` heal-k8s: log symptoms only after admission, per-namespace limited
+- `83f2ab91d7` Probe link: hand healer messages to the link one at a time
+- `d321e1c170` Probe link: keep credo strict happy in the reader's handoff loop
+
+### Run 10
+
+In progress.
