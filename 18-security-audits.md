@@ -408,7 +408,7 @@ two patients' namespaces, and its effect is a delay, not a wrong action.
 |---|---|
 | 1 | 35 (2 high), 4 primitives |
 | 2 to 5 | 48, 4 primitives |
-| 6 to 9 | 16, 4 primitives |
+| 6 to 9 | 16, 3 primitives |
 | 10 to 14 | 16 (1 high) |
 | 15 | 0 |
 
