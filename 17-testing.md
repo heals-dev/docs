@@ -177,6 +177,7 @@ changelog. Done so far:
 | **heal-k8s acts** (kind) | `checkout` deployed a crashing revision (`FAULT=crash`, revision 2). The healer proposed runbook `checkout/crash_loop_after_deploy`; `rollback_rollout` was applied 33 ms later (the Kubernetes update took 6 ms); the healthy pod was back within 8 s; kept after the 10 s grace and 30 s settle window. The cluster was deleted afterwards |
 | **Learning down the ladder** (`tools/dev/learning-demo.sh`) | An operator's approved, kept fix became a candidate, a human promoted it, and the next identical incident was proposed by the learned runbook, waited for approval and was kept; report and similar incidents printed by `mix healer.learning` (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
+| **The polyglot playground** (`tools/dev/playground.sh`, kind) | Four services in Go, Python, Rust and Elixir linked to the healer over mutual TLS, each with the principal its certificate proves; all five faults healed with no human and kept after the 30 s settle window: `open_circuit` (Go SDK), `quarantine_message` (Python SDK), `revert_config` (Rust SDK), `quarantine_message` + `restart_child` (BEAM probe), and a bad deploy rolled back by heal-k8s in the cluster. Intent log verified. Cluster, healer and images removed afterwards (below) |
 
 ### Learning down the ladder, live
 
@@ -220,6 +221,73 @@ learned/learning_demo/crash/8f5462729592  [learned, database, assist]  runs 1: k
 
 For the second incident the step was applied 14 ms after alice's approval.
 The script stopped the healer it started; no process was left running.
+
+### The polyglot playground, live
+
+`tools/dev/playground.sh` (app commit `263736a`; SDKs at sdk-go `2bba223`,
+sdk-py `306ca45`, sdk-rs `ab1a194`), run on 12 Dec 2026 on macOS with Docker
+Desktop and kind v0.30.0 (Kubernetes v1.34.0), from `down` and an empty
+database. Details: [20-playground.md](20-playground.md). `up` took 48 s with
+the image build cache warm; the first build of all five images takes several
+minutes. It ended with every probe linked over mutual TLS:
+
+```
+patient=checkout principal=patient:checkout probe=sdk-go remedies=open_circuit
+patient=payments principal=patient:payments probe=sdk-py remedies=quarantine_message
+patient=notifications principal=patient:notifications probe=sdk-rs remedies=revert_config
+patient=orders principal=patient:orders probe=beam remedies=quarantine_message,restart_child
+```
+
+and OpenSSL against the healer: TLS 1.3, `TLS_AES_256_GCM_SHA384`, group
+`SecP384r1MLKEM1024` with the hybrid offer and `MLKEM1024` with pure ML-KEM;
+X25519, P-256, X25519MLKEM768 and TLS 1.2 refused; plaintext HTTP/2 not
+answered. Classical P-384 is accepted: it is in the healer's profile on
+purpose (CNSA 1.0 fallback); the probes never offer it. Then each fault
+(times UTC; `fault` prints the incident and the treatment's intent log):
+
+```
+21:21:45.128  checkout       incident opened: crash payments-gateway checkout (error)
+21:21:45.360  checkout       proposed      checkout/payment_gateway_down     decision auto (level_2), executor patient:checkout
+21:21:45.378  checkout       applied       step 0 open_circuit in 0 ms
+21:22:25.389  checkout       kept          verdict healthy
+
+21:22:25.670  payments       incident opened: crash payments-consumer payments (error)
+21:22:26.153  payments       proposed      payments/poison_message           decision auto (level_2), executor patient:payments
+21:22:26.175  payments       applied       step 0 quarantine_message in 0 ms
+21:23:06.192  payments       kept          verdict healthy
+
+21:23:06.742  notifications  incident opened: crash notifications-sender notifications (error)
+21:23:06.790  notifications  proposed      notifications/bad_config          decision auto (level_2), executor patient:notifications
+21:23:06.795  notifications  applied       step 0 revert_config in 0 ms
+21:23:46.805  notifications  kept          verdict healthy
+
+21:23:47.621  orders         incident opened: crash Elixir.PatientZero.Orders.Worker (error)
+21:23:47.622  orders         incident opened: supervisor_gave_up Elixir.PatientZero.Orders.Supervisor (critical)
+21:23:47.664  orders         proposed      orders/orders_gave_up             decision auto (level_2), executor patient:orders
+21:23:47.670  orders         applied       step 0 quarantine_message in 0 ms
+21:23:47.675  orders         applied       step 1 restart_child in 0 ms
+21:24:27.688  orders         kept          verdict healthy
+
+21:24:28      checkout       deployed revision 2: RELEASE=v2 FAULT=crash
+21:24:32.006  checkout       incident opened: vital deployment/checkout readiness (warning)
+21:24:33.007  checkout       incident opened: crash deployment/checkout container/app (error)
+21:24:33.049  checkout       proposed      checkout/crash_loop_after_deploy  decision auto (level_2), executor probe:k8s
+21:24:33.066  checkout       applied       step 0 rollback_rollout in 4 ms
+21:25:13.077  checkout       kept          verdict healthy
+                             now: revision 3, RELEASE=v1, pod 1/1 Running, 0 restarts
+```
+
+After each heal the service's own `/status` showed the fix: checkout's
+circuit open with 80 charges queued, payments' `poison_1` in the dead-letter
+list and the queue at 0, notifications back on config v1 with nothing
+queued, orders running with the poison order dead-lettered. heal-k8s linked
+for `checkout` on its first symptom, as `probe:k8s`. Every stored signal's
+sender was a principal proved by a certificate (`patient:checkout` 1,
+`patient:payments` 1, `patient:notifications` 1, `patient:orders` 5,
+`probe:k8s` 3; none `loopback:`), and `Healer.Healing.IntentLog.verify/0`
+returned `:ok` over the 27 entries. `down` deleted the cluster and the images
+and stopped the healer; the playground database and state directory were
+removed by hand.
 
 ### The Go SDK, live
 
