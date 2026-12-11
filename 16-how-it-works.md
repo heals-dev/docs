@@ -216,13 +216,13 @@ the heals TLS profile. With `HEALS_INGEST_TOKEN` every request but
 
 ## 3. The probe link (gRPC)
 
-`protocol/heals/v1/probe.proto`, package `heals.v1`, protocol **1.2**. One
+`protocol/heals/v1/probe.proto`, package `heals.v1`, protocol **1.3**. One
 bidirectional stream per probe: `ProbeLink.Connect(stream ProbeMessage)
 returns (stream HealerMessage)`.
 
 | Probe → healer | Healer → probe |
 |---|---|
-| `Hello` (patient, probe kind and version, protocol version, remedies, queries) | `Welcome` (session id, max batch, heartbeat seconds, protocol version) |
+| `Hello` (patient, probe kind and version, protocol version, remedies, queries, a fresh 16-byte nonce) | `Welcome` (session id, max batch, heartbeat seconds, protocol version) |
 | `SignalBatch` (signals, dropped, batch id) | `BatchAck` (batch id, accepted, rejected, retry) |
 | `Heartbeat` | `Heartbeat` |
 | `QueryResult` | `Query` (read-only question) |
@@ -232,6 +232,13 @@ returns (stream HealerMessage)`.
 The healer's side is `Healer.ProbeLink.Server`, which drives
 `Healer.ProbeLink.Session`, a pure state machine: `handle(message, session)`
 returns the replies and whether to keep the stream open.
+
+The session id is the probe's nonce in hex, a dot, then 16 random bytes of the
+healer's in hex. A probe drops a Welcome whose id doesn't start with its own
+nonce, and every signed step names its session, so a step is good on one
+connection only. Every link bounds what it takes: 4 MiB per received message,
+64 KiB per signal, 1 MiB per batch, 10 s to connect and 10 s for the Welcome;
+the healer also limits each session to 200 signals a second (burst 1000).
 
 ```
 awaiting_hello ──Hello ok──► ready ──SignalBatch──► store, maybe BatchAck
