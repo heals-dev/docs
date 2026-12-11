@@ -81,7 +81,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `runtime_test.exs` | The OTP floor per release line, including below-floor and unsupported lines |
 | `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
-### healer — 369 tests, 96.2% coverage (as of app commit `a1d10b4`, branch `oidc`; the table lists the main suites)
+### healer — 369 tests, 96.2% coverage (as of app commit `2dbe643`, branch `oidc`; the table lists the main suites)
 
 | File | Proves |
 |---|---|
