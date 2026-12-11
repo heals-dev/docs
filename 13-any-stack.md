@@ -86,8 +86,9 @@ today, start from checks that agree with the BEAM probe byte for byte.
 
 ## Polyglot playground
 
-`examples/polyglot-shop` runs on a local kind cluster and heals live
-(`tools/dev/playground.sh`; built, see [20-playground.md](20-playground.md)):
+`examples/polyglot-shop` runs on a local kind cluster as one shop flow
+(orders → checkout → payments, then notifications) and heals live, at the
+root cause (`tools/dev/playground.sh`; built, see [20-playground.md](20-playground.md)):
 
 | Service | Language | Injectable faults | Heal |
 |---|---|---|---|
