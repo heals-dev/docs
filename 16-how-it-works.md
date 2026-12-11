@@ -414,7 +414,17 @@ Data in `config :healer, :runbooks`. Each runbook has:
 - a name, a patient (or `:any`), and a signal kind;
 - an optional source and subject;
 - a reason;
-- steps (remedy plus params).
+- steps (remedy plus params);
+- `executor:` which probe may run its treatment, judged by the probe's
+  certificate, never by what its Hello claims: `:patient` (default, the
+  patient's own in-app or SDK probe), `:probe` (a multi-patient probe such as
+  heal-k8s), or one exact principal such as `"probe:k8s"`;
+- `senders:` whose signals can trigger it (`:patient`, `:probe`, `:ingest` or
+  exact principals); the default is the executor's kind. A runbook matches only
+  if the incident has a recent signal from an allowed sender.
+
+A plaintext loopback probe (dev only) has no certificate, so it counts as
+either kind for its own patient.
 
 Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`.
 The first match wins. Patient zero's runbook: when
@@ -425,7 +435,9 @@ The checkout runbook (`checkout/crash_loop_after_deploy`): when
 `deployment/checkout` crash-loops, run `rollback_rollout` with
 `workload: "{{source}}"`, returning the deployment to its previous revision.
 It is scoped to the `checkout` patient, so BEAM crashes elsewhere don't
-produce proposals for a remedy their probes don't offer.
+produce proposals for a remedy their probes don't offer, and it is
+`executor: :probe`, so only heal-k8s's signals trigger it and only heal-k8s
+runs it, even if the app's own probe declares a remedy of the same name.
 
 ### 8d. Policy gate (`Healer.Healing.Policy`, pure)
 

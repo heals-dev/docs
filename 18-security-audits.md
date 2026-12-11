@@ -22,7 +22,8 @@ nothing. Only then is the code pushed.
 | 8 | 11 Dec 2026 | app `6894e01`, sdk-go `4bd5d71`, sdk-py `9712216`, sdk-rs `1aae384` | 4 findings, 2 primitives; all fixed |
 | 9 | 11 Dec 2026 | app `c9bbea4`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 5 findings; all fixed. No SDK findings |
 | 10 | 11 Dec 2026 | app `d321e1c`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 6 findings (1 high); all fixed. No SDK findings |
-| 11 | 11 Dec 2026 | after the run 10 fixes | in progress |
+| 11 | 11 Dec 2026 | app `9661c6a`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
+| 12 | 11 Dec 2026 | after the run 11 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -324,6 +325,20 @@ run 6).
 | heal-k8s | low | One quorum vote table for all patients, so one patient's pods could evict another's votes | One table per patient, each capped; a full table evicts only that patient's votes |
 | heal-k8s | low | One owner-lookup budget for all patients | Each patient has its own budget (1 a second, burst 10) inside the global one |
 
+## Run 11
+
+**What was audited.** The code with every run 10 fix merged: 23 units, the
+second check and the cross-unit pass. Three app findings were refuted; the
+SDKs had none for the third run in a row. One open question, whether Go's
+protobuf decoder has the same quadratic merge, was answered: it merges in
+place, in linear time, and every Go link caps messages at 4 MiB.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| BEAM probe | medium | A treatment's payload was decoded without the wire check, so a peer that can't sign could still cause quadratic decoding | A payload whose signature fails is never decoded; every other decode of a payload runs the wire check first |
+| healer | low | A runbook fired on signals from any sender for the patient | Runbooks name their `senders:`, by certificate principal; the default is the executor's kind |
+| healer | low | A treatment bound to any session that declared the remedy's name, so a patient's own probe could take a treatment meant for heal-k8s | Runbooks name their `executor:`; a treatment binds only to a session of that kind, judged by its certificate |
+
 ## Facts for the operator
 
 Facts the audit could not decide from the code, for the operator: the
@@ -534,3 +549,10 @@ characters.
 - `5d4a1eb079` Healing: no lost wakeup when coalescing incident updates
 - `9692c92c90` heal-k8s: one quorum vote table per patient
 - `9661c6a5a8` heal-k8s: owner lookup budgets per patient, within the global one
+
+### Run 11
+
+**app**
+
+- `cff2c20a7f` heal_probe: wire-check a treatment payload before decoding it
+- `464d8380a4` Healing: a runbook names the probe that runs it and the senders that trigger it
