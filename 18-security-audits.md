@@ -26,7 +26,7 @@ nothing. Only then is the code pushed.
 | 12 | 11 Dec 2026 | app `464d838`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
 | 13 | 11 Dec 2026 | app `2ee1c17`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
 | 14 | 11 Dec 2026 | app `7622799`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
-| 15 | 11 Dec 2026 | after the run 14 fixes | in progress |
+| 15 | 11 Dec 2026 | app `16fde4a`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | **0 findings** |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -386,6 +386,31 @@ in a row.
 | healer | medium | A probe message was decoded with up to 1M elements before any per-sender limit, about 250 MB at the peak | A message may hold 262,144 elements (a full batch of 500 dense signals; the derivation is in `proto_codec.ex`), and each sender has a decode budget of two such messages at a time, charged before decoding |
 | healer | low | The settle-window verdict counted failures from every sender, so a sender the runbook excludes could force an undo | Treatments store their runbook's senders; verification counts only failures from them and the executor |
 | healer | low | A probe session outlived its client certificate | An expired certificate is refused, a session closes when its certificate expires, and the deny list is checked again every minute |
+
+## Run 15: no findings
+
+**What was audited.** The code with every run 14 fix merged: 23 units, the
+second check and the cross-unit pass. The unit reviewers raised two app
+candidates; the second check refuted both. The SDKs had no findings for the
+seventh run in a row. This is the first full run with nothing to fix, so the
+audit loop ends here and the code is pushed.
+
+One known limit, documented in the code and in the heal-k8s README: all
+patients share one global owner-lookup budget (each patient has its own share
+inside it). Someone able to create pods for two patients can use it up, and
+for a while other patients' crash signals then name the pod instead of its
+Deployment, which delays a Deployment rollback. It needs pod-create rights in
+two patients' namespaces, and its effect is a delay, not a wrong action.
+
+## Summary
+
+| Runs | Findings fixed |
+|---|---|
+| 1 | 35 (2 high), 4 primitives |
+| 2 to 5 | 48, 4 primitives |
+| 6 to 9 | 16, 4 primitives |
+| 10 to 14 | 16 (1 high) |
+| 15 | 0 |
 
 ## Facts for the operator
 
