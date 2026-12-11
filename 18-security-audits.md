@@ -14,7 +14,8 @@ nothing. Only then is the code pushed.
 |---|---|---|---|
 | 1 | 11 Dec 2026 | app `af319ce`, sdk-go `b579503`, sdk-py `eee98a4`, sdk-rs `a0cd58d` | 35 findings, 4 primitives; all fixed |
 | 2 | 11 Dec 2026 | app `54c8fc7`, sdk-go `c655464`, sdk-py `7066151`, sdk-rs `9a09d38` | 15 findings, 1 primitive; all fixed |
-| 3 | 11 Dec 2026 | after the run 2 fixes | in progress |
+| 3 | 11 Dec 2026 | app `8e11625`, sdk-go `a03d019`, sdk-py `f3a1ab6`, sdk-rs `d480a7c` | 15 findings, 1 primitive; all fixed |
+| 4 | 11 Dec 2026 | after the run 3 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -125,6 +126,50 @@ through after a restart. Since protocol 1.3 every signed step carries the
 session id from the healer's Welcome, and a probe refuses a step for any other
 session as a replay. A restart or reconnect is a new session, so no captured
 step survives it, whatever the clocks say.
+
+## Run 3
+
+**What was audited.** The code with every run 2 fix merged: 23 units (app 17,
+each SDK 2), the second check, and the cross-unit pass. 2 app findings were
+refuted. Most of what was left is about limits: what one sender, one token or
+one peer can make the healer or a probe do.
+
+### app
+
+| Severity | Finding | Fix |
+|---|---|---|
+| medium | OTLP ingest converted a resource's attributes again for every record, so one request cost attributes × records of CPU | Converted once per resource |
+| medium | The global open-incident cap was first come, first served: a sender with about 50 patients could fill it and leave every other patient's new faults untreated | Each sender (token or probe) has its own cap of 500 open incidents |
+| medium | The OTLP protobuf limit counted only resources, scopes and records; attributes, events, links and nested values were decoded without bound | Every sub-message at every depth is counted on the wire against one budget |
+| medium | Ten bad tokens from an address locked out valid tokens from the same address (a proxy or NAT) | The token is checked first; a valid token always gets through, and only failures are throttled |
+| medium | BEAM probe: a signal string with invalid UTF-8 failed to encode and kept the link reconnecting | Signals are cleaned where they're collected: valid UTF-8, bounded strings, bounded depth and entries; one that still can't be encoded is dropped and counted |
+| low | A step the probe applied after the healer's step timeout was never undone, and the treatment was recorded as rolled back | A late result is recorded as `applied_late` and undone; a step with no answer is `unknown`, and an interrupted one `interrupted` |
+| low | A NUL in a probe's treatment result crashed the intent log | Probe-sent strings are made storable; a bad entry never crashes the log |
+| low | No rate limit per ingest token | Requests and signals are rate limited per token |
+| low | No rate limit on signals over a probe link | A token bucket per session (200 a second, burst 1000); the rest are counted as rejected |
+| low | heal-k8s took a pod's workload from owner references and labels that the pod's creator sets | The workload is the controller chain as the Kubernetes API confirms it |
+
+### SDKs
+
+| SDK | Severity | Finding | Fix |
+|---|---|---|---|
+| Go | low | Plaintext accepted the name `localhost` without checking where it resolves | A plaintext name must resolve only to loopback addresses, and the link dials the resolved address; done in every probe and SDK |
+| Python | medium | No receive-size limit: a peer posing as the healer could make the process buffer up to 4 GiB | 4 MiB at most, checked before reading; every probe and SDK has the same limit |
+| Python | low | The kill switch was read before `validate` and not again before the remedy ran | Read again right before the remedy runs, in all five executors; turning it on never waits for a running step |
+| Python | low | Signal batches were bounded by count only | 64 KiB per signal and 1 MiB per batch, in every link |
+| Python | primitive | Session binding trusted the session id the healer chose, so a step captured on one replica could run on another | See *Sessions belong to one connection* below |
+| Rust | low | No deadline on connect, TLS handshake or Welcome | 10 s for connect and TLS, and 10 s for the Welcome, in every link |
+
+### Sessions belong to one connection
+
+Protocol 1.3 bound each signed step to the session id from the Welcome. The
+healer chose that id alone, so a step captured from one replica could be sent
+to another replica of the same patient under the same id. Now each probe sends
+a fresh 16-byte nonce in its Hello, the healer builds the session id from that
+nonce plus 16 random bytes of its own, and a probe drops any Welcome whose id
+doesn't start with its nonce. A session id is valid on one connection only.
+The healer refuses a Hello without a nonce, so probes and healer are updated
+together.
 
 ### Not changed
 
