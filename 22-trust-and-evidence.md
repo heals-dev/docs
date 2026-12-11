@@ -1,0 +1,196 @@
+# 22 — Trust and evidence (design)
+
+Status: **design**. Approvals by people are built ([18](18-approvals-and-heal-modes.md),
+[ADR-0013](adr/0013-approvals.md)); learned runbooks are built
+([19](19-learning.md)); health contracts are built ([21](21-health-contracts.md)).
+Everything else on this page — grants, dry run, canary, rehearsal — is designed
+here and not built. Decision: [ADR-0014](adr/0014-trust-and-evidence.md).
+
+Approvals, delegated approvals, heal modes, proof before apply and learning are
+not separate features. They are one system that answers, for every treatment,
+who may let it run and on what grounds.
+
+## The three questions
+
+Every treatment answers three questions. The policy gate is the only place that
+combines them, and the signed record keeps all three.
+
+| Question | Name | Answers |
+|---|---|---|
+| Who decides? | **authority** | a person (approval) · a grant a person signed · a learned runbook that graduated · the policy alone |
+| On what evidence? | **proof** | the health contract's verdict · similar past incidents · dry run · canary · rehearsal on a copy |
+| Where is it applied? | **heal mode** | in place · dry run (nowhere) · canary first · rehearsal on a copy first, then live |
+
+The gate's answer is one sentence a person can check, for example:
+
+> It runs because Alice's grant covers checkout until Friday 18:00, it passed a
+> canary, and it is applied in place.
+
+or:
+
+> It needs a person: it is forward-only and no grant names it.
+
+## Authority
+
+Who may let a treatment run, from most to least involved:
+
+| Authority | Who holds it | Built |
+|---|---|---|
+| **Approval** | Named approvers with a role for the patient; one or two of them, per patient and level ([18](18-approvals-and-heal-modes.md)) | yes |
+| **Grant** | A standing approval a person signed, scoped and time-boxed (below) | no |
+| **Learned runbook in `auto`** | A runbook a person promoted, which graduated after kept heals in a row, if the operator allows graduation ([19](19-learning.md)) | yes |
+| **Policy** | Low-level, reversible fixes the gate allows on its own in the patient's autonomy mode | yes |
+
+### Grants
+
+A grant is a signed, scoped, standing approval. Two forms, one record:
+
+- **Case grant ("act yourself next time")**, offered on an approval request
+  while a person approves it. It covers the same patient, the same trigger
+  (kind, source, subject) and the same steps hash, for a time or a number of
+  heals the approver picks.
+- **Window grant ("until Friday")**, created on its own: patients (globs),
+  environments, remedies, the highest level, reversibility, and an end.
+
+Both carry:
+
+| Field | Meaning |
+|---|---|
+| `scope` | patients, environments, remedies or steps hash, highest level, reversibility |
+| `until` / `max_heals` | a hard end, and a budget; whichever comes first |
+| `proof` | the evidence each covered fix still needs (e.g. `canary`), or none |
+| `proposers` | whose proposals it covers: runbooks, learned runbooks, and later agents (see Phase 3) |
+| `signed_by` | the approvers who created it, with how they signed in |
+
+Rules:
+
+1. **Granting needs what the riskiest covered fix needs.** A grant that covers
+   forward-only or level-4 fixes needs two approvers and must name those
+   remedies; it can't cover them by a wildcard.
+2. **Nobody widens a grant but its signers.** Not an agent, not a runbook, not
+   the healer. Extending or widening is a new grant.
+3. **It ends on its own**: at `until`, at `max_heals`, or at the first covered
+   fix that is rolled back, fails or flaps — for that patient, at once.
+4. **Revocable at once** from the CLI, a webhook, the kill switch or IEx.
+5. **On the record.** Every heal it covers names the grant in the intent log; a
+   digest (live or daily) lists what was done under it.
+
+A grant is a temporary raise on top of the patient's autonomy mode. When it
+ends, the patient is back to its mode, and back to asking.
+
+## Evidence
+
+What a treatment can show before it runs, from cheapest to strongest:
+
+| Evidence | What it shows | Built |
+|---|---|---|
+| **Verdict** | The health contract says the patient is degraded, and why | yes ([21](21-health-contracts.md)) |
+| **History** | Similar incidents, and whether their fix held | yes, advice only ([19](19-learning.md)) |
+| **Dry run** | The steps are valid, the gate allows them, each remedy's own `validate` passes | no |
+| **Canary** | The fix on one replica or a slice of traffic first, and the contract held | no |
+| **Rehearsal** | The fix on a disposable copy made from a snapshot, and the contract held there for the settle window | no |
+
+Each piece of evidence is a signed **proof** record: what was checked, on what
+(the copy, the replica, the traffic it saw), the contract's evidence, and the
+time. An approval request shows its proofs; the intent log keeps them.
+
+### Evidence never replaces a person where it can't
+
+- Proof may lower how many approvers a fix needs (for example two to one for a
+  reversible level-3 fix that passed a rehearsal), configured per patient.
+- It never lowers below one person for **forward-only** fixes or for fixes that
+  **change data** (migrations, queue rewrites): a copy can't prove those, and
+  remedies say so in their descriptor (`changes_data: true`).
+- A quorum of approvers may **waive** a required proof when downtime matters
+  more; the waiver is recorded with who and why.
+
+## Heal modes
+
+Where a treatment is applied. The mode comes from the probe or SDK
+configuration, per remedy, and the healer's policy; the stricter wins
+([18](18-approvals-and-heal-modes.md)).
+
+| Mode | Steps | Built |
+|---|---|---|
+| `in_place` | Apply to the live patient, verify, keep or roll back | yes (default) |
+| `dry_run` | Plan, gate, validate; record "would have run"; apply nothing | no |
+| `canary` | Apply to one replica or a traffic slice, verify, then to the rest, verify | no |
+| `rehearse` | Snapshot, copy, apply on the copy, verify there, attach the proof, then apply live and verify again | no |
+
+For a patient that is down, a rollback to known-good **in place** stays the
+right move: it is the default and needs no proof beyond the verdict.
+
+### Rehearsal on a copy
+
+1. **Snapshot** the patient through an adapter the stack has: a Kubernetes
+   namespace copy (manifests, config, secret references), volume snapshots or
+   database branches, a Kafka topic mirror, a dead-letter queue to replay.
+2. **Copy**: bring up a disposable copy from the snapshot.
+3. **Isolate**: the copy has **no real egress, ever**. Outbound calls go to stubs
+   or are blocked (a NetworkPolicy, as the `isolate_workload` remedy does). No
+   real payment, email or queue write can leave a copy.
+4. **Apply** the remedy on the copy, through the same signed steps.
+5. **Drive** it with replayed or mirrored traffic, or the contract's synthetic
+   checks.
+6. **Verify** the patient's health contract on the copy for its settle window.
+7. **Prove**: a signed proof (copy, snapshot, traffic, contract evidence) goes
+   onto the approval request.
+8. **Throw the copy away.**
+
+The proof says how representative the copy was. An idle copy with old data
+proves less, and the request shows that.
+
+## Trust over time
+
+```
+asks every time ──► evidence accumulates ──► a person delegates ──► acts within the grant
+      ▲              (kept heals, proofs,      (case grant, window       │
+      │               similar incidents)        grant, promotion)        │
+      └──────── a failure, flapping, revocation or the end of a grant ───┘
+```
+
+Trust is earned by evidence, delegated by people, and always revocable. Nothing
+moves right without a person; anything moves left on its own.
+
+## Agents (Phase 3)
+
+Agents are one more proposer. Their fixes answer the same three questions. A
+grant says whether it covers agent proposals (`proposers`), and may require
+more for them: a minimum eval score for the model, a proof such as a rehearsal,
+or a smaller scope. An agent can't create, widen or extend a grant, and can't
+approve. This is revisited when the Diagnostician and Planner land ([06](06-roadmap.md)).
+
+## The record
+
+Each treatment's intent-log entries name:
+
+- **authority**: the approvers (id, sign-in method), or the grant (id, signers),
+  or the learned runbook, or the policy rule;
+- **proof**: each proof record, or the waiver and who waived it;
+- **mode**: where each step ran (live, canary, copy).
+
+The digest ("what heals did while you were away") is a view of these entries.
+
+## The gate's decision
+
+```
+1. Verdict unknown?                        → do nothing
+2. Kill switch, frozen, budget, flapping?  → refuse (as today)
+3. Proofs the patient's policy requires    → run them first (mode), or waive by quorum
+4. Authority:
+     policy allows it on its own           → run
+     a learned runbook in auto covers it   → run
+     an active grant covers it             → run, naming the grant
+     otherwise                             → ask people (count by level,
+                                             reversibility, proofs present)
+5. Forward-only or changes data            → never below one person, never by a wildcard grant
+```
+
+## Build order
+
+1. Grants: case grants on approval requests, then window grants; the digest.
+2. Dry run.
+3. Canary (Kubernetes replicas, feature-flag slices).
+4. Rehearsal on a copy: the Kubernetes namespace copy and the egress isolation
+   first, with dead-letter replay, in the polyglot playground ([20](20-playground.md)).
+5. Revisit grants for agent proposals in Phase 3.

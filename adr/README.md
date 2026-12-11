@@ -18,3 +18,4 @@ Format: short context → decision → consequences. Status is one of
 | [0011](0011-sdk-repositories.md) | Each SDK in its own, self-contained repository | Accepted |
 | [0012](0012-learning-down-the-ladder.md) | Learning down the ladder: human-promoted, exact, deterministic | Accepted |
 | [0013](0013-approvals.md) | Approvals that reach people: exact steps, named approvers, one channel interface | Accepted |
+| [0014](0014-trust-and-evidence.md) | Trust and evidence as one model: authority, proof, heal mode | Proposed |
