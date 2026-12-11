@@ -19,7 +19,8 @@ nothing. Only then is the code pushed.
 | 5 | 11 Dec 2026 | app `c25e6da`, sdk-go `7cf2d3f`, sdk-py `3cb90b1`, sdk-rs `27c3324` | 7 findings, 1 primitive; all fixed |
 | 6 | 11 Dec 2026 | app `00ad193`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 2 findings, 1 primitive; all fixed. No SDK findings |
 | 7 | 11 Dec 2026 | app `7febea1`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 5 findings; all fixed |
-| 8 | 11 Dec 2026 | after the run 7 fixes | in progress |
+| 8 | 11 Dec 2026 | app `6894e01`, sdk-go `4bd5d71`, sdk-py `9712216`, sdk-rs `1aae384` | 4 findings, 2 primitives; all fixed |
+| 9 | 11 Dec 2026 | after the run 8 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -259,6 +260,25 @@ Python and Rust SDKs had none.
 | healer | low | A patient name with control characters was written raw into log lines | Every string a peer sends is logged quoted, escaped and bounded |
 | heal-k8s | low | Owner lookups ran for labelled pods in any watched namespace, before the patient check | The patient and namespace check comes first; lookups are cached for 10 s |
 | Go | low | A treatment step still queued when its session ended was run, and its result and undo lost | Refused as `replay`; the same fix in every SDK and probe |
+
+## Run 8
+
+**What was audited.** The code with every run 7 fix merged: 23 units, the
+second check and the cross-unit pass. Three app findings were refuted or not
+security; the Go SDK had none.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | Probe streams refused at the Hello, or idle, were never closed, and streams before a Hello were not counted | A refused stream is closed at once; no Hello in 10 s or silence for four heartbeats closes it; at most 64 streams per peer wait for a Hello |
+| heal-k8s | medium | Owner lookups for controllers a pod names had no budget and shared the client remedies use | Lookups have their own client and a budget (2 a second, burst 20); over it, the pod's own name is the source |
+| healer | low | Heartbeats, empty batches and results had no rate limit | Every message after the Hello takes a token from one bucket per sender (200 a second, burst 2000); a session that keeps going over is closed; warnings are rate limited too |
+| Rust | low | A refused step kept its nonce, so it could be sent again and run later in the session | A step spends its nonce when admitted or refused for anything but its signature, patient, expiry or replay. All five probes and SDKs follow this rule, and the shared conformance vectors check it |
+| heal-k8s | primitive | A pod copying a Deployment's owner chain and labels could send crash symptoms under its name | The pod must also run its owner's template (containers, images, command); otherwise its symptoms count for the pod alone |
+| Python | primitive | A remedy that ended with a `BaseException` counted as success | Any `BaseException` fails the step |
+
+Also hardened: approving a treatment runs the policy checks again (frozen
+patient, budget, one treatment at a time), and JSON numbers longer than 64
+characters are refused before decoding.
 
 ### Not changed
 
