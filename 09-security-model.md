@@ -69,6 +69,7 @@ built). The healer can produce and keep these for patients it observes.
 | Healer ↔ probe channel abuse | **No plain distributed Erlang across trust boundaries** (see below); mTLS, narrow protocol |
 | Insider misuse | RBAC, approvals with two people for irreversible remedies, tamper-evident audit log |
 | Our own supply chain compromised | Section below |
+| A pod in a patient's namespace forges symptoms for a Deployment (heal-k8s) | The right to create pods in a patient's namespace is authority over that patient: grant it only to people and controllers you'd trust to restart or roll it back. heal-k8s still raises the bar: a pod must be in the Deployment's current ReplicaSet, run its template and carry a controller-made name, and a Deployment-level remedy needs the same symptom from min(2, replicas) such pods |
 
 ### Distributed Erlang warning
 

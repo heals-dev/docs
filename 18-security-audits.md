@@ -20,7 +20,8 @@ nothing. Only then is the code pushed.
 | 6 | 11 Dec 2026 | app `00ad193`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 2 findings, 1 primitive; all fixed. No SDK findings |
 | 7 | 11 Dec 2026 | app `7febea1`, sdk-go `3acba1a`, sdk-py `11887e1`, sdk-rs `9803acd` | 5 findings; all fixed |
 | 8 | 11 Dec 2026 | app `6894e01`, sdk-go `4bd5d71`, sdk-py `9712216`, sdk-rs `1aae384` | 4 findings, 2 primitives; all fixed |
-| 9 | 11 Dec 2026 | after the run 8 fixes | in progress |
+| 9 | 11 Dec 2026 | app `c9bbea4`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 5 findings; all fixed. No SDK findings |
+| 10 | 11 Dec 2026 | after the run 9 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -279,6 +280,32 @@ security; the Go SDK had none.
 Also hardened: approving a treatment runs the policy checks again (frozen
 patient, budget, one treatment at a time), and JSON numbers longer than 64
 characters are refused before decoding.
+
+## Run 9
+
+**What was audited.** The code with every run 8 fix merged: 23 units, the
+second check and the cross-unit pass. All five app findings were confirmed;
+the three SDKs had none.
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| healer | medium | OTLP/JSON time strings were turned into integers with no length limit | A time over 20 digits, or over a u64, falls back to arrival time before any parsing |
+| heal-k8s | medium | A hand-made pod copying a Deployment's template could still speak for it | See *Pods and Deployments* below |
+| healer | low | The flapping budget counted treatments by fingerprint across patients, so a 64-bit collision crossed patients | Counted per patient and fingerprint |
+| heal-k8s | low | Every symptom was logged before admission, bypassing the per-namespace log limit | Logged only after admission, with its namespace, quoted, under the limit |
+| BEAM probe | low | The link's reader passed every healer message on with no bound | The reader waits for the link to take each message; a healer that floods or stalls it is cut off and the link reconnects |
+
+### Pods and Deployments
+
+Runs 3, 8 and 9 each found a new way for a pod someone created by hand to
+pass as one of a Deployment's pods. Comparing more fields can't end this:
+whoever can create pods in a namespace can copy any field. So heals now treats
+the right to create pods in a patient's namespace as authority over that
+patient (see `09-security-model.md`), and heal-k8s raises the bar: the pod must
+be in the Deployment's current ReplicaSet, run its template and have a name
+the ReplicaSet controller would give it, and a symptom drives a
+Deployment-level remedy only when min(2, replicas) such pods report it within
+10 minutes. Until then it counts for the pod alone.
 
 ### Not changed
 
