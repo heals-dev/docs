@@ -27,6 +27,8 @@ nothing. Only then is the code pushed.
 | 13 | 11 Dec 2026 | app `2ee1c17`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 2 findings (low); all fixed. No SDK findings |
 | 14 | 11 Dec 2026 | app `7622799`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
 | 15 | 11 Dec 2026 | app `16fde4a`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | **0 findings** |
+| 16 | 12 Dec 2026 | app `0cca9af` (with approvals, OIDC, health contracts, NetworkPolicy, the playground), SDKs unchanged | 10 findings; all fixed. No SDK findings |
+| 17 | 12 Dec 2026 | after the run 16 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -411,6 +413,28 @@ findings. Two notes went into `19-learning.md`: write access to the healer's
 database is now runbook authorship, and the similar-incident lookup must be
 scoped to one patient before an agent gets it.
 
+## Run 16: the Phase 2 round
+
+**What was audited.** Everything built since run 15: approvals (CLI, signed
+webhooks), OIDC sign-in, health contracts with OTLP metrics, NetworkPolicy
+isolation, learning and the polyglot playground. The app grew from 17 to 30
+units. Three candidates were refuted or not security; the SDKs had none. One
+open question was answered from the Rust SDK's code: with no pinned keys every
+step is refused (it fails closed).
+
+| Where | Severity | Finding | Fix |
+|---|---|---|---|
+| approvals | medium | With OIDC email mapping, revoking an approver didn't stop them signing in | A revoked approver is refused by every sign-in path, OIDC email and webhook relay included, until added again |
+| approvals | medium | The final approval didn't check the kill switch again before starting the treatment | The kill switch is checked with frozen, budget and verdict at the final approval; a refusal is recorded |
+| CLI | medium | `heals` printed strings relayed by the healer to the terminal with control characters intact | Every string the healer sends is cleaned (control, escape, bidirectional and invisible characters) and capped before printing |
+| approvals | medium | A wrong personal token cost a full PBKDF2 run before the lockout check | The lockout is checked before hashing, and a token whose id matches no credential costs no hashing |
+| ingest | medium | OTLP packed repeated numbers weren't counted against the element limit | Each packed value counts against the budget before decoding |
+| healer | low | The kill switch didn't stop the remaining steps of a treatment already running | The executor checks it before every step, stops and rolls back what ran |
+| contracts | low | The contract watch counted every sender's readings, so an excluded sender could hide a breach | A rule is evaluated over all senders, the patient's own and each runbook's senders; a breach in any raises it |
+| approvals | low | A webhook's callback rate bucket was spent before its signature was checked | Only after the signature checks out; before that only the per-address limit applies |
+| ingest | low | The shared rate-bucket table was wiped when full | Two tables (authenticated and not); full tables drop refilled, then least-recently-used buckets, never everything |
+| CLI | low | The OIDC session file was briefly readable by others | Written in an owner-only folder, exclusively, then renamed; a session file readable by others is refused |
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -420,6 +444,7 @@ scoped to one patient before an agent gets it.
 | 6 to 9 | 16, 3 primitives |
 | 10 to 14 | 16 (1 high) |
 | 15 | 0 |
+| 16 | 10 (Phase 2 round) |
 
 ## Facts for the operator
 
@@ -665,3 +690,16 @@ characters.
 - `f2ae38ef42` Health: verify a treatment only on failures from its runbook's senders
 - `c32b4aacb6` Probe link: decode a probe message within a budget, and a sender within one too
 - `16fde4a4a2` Probe link: a session ends when its client certificate expires or is denied
+
+### Run 16
+
+**app**
+
+- `6d21a55` revoke marks the approver revoked for every sign-in path
+- `9401c93` approvals: lockout before hashing; webhook buckets after the signature; rate buckets never wiped
+- `ebcfe90` kill switch at the final approval and before every step
+- `40eec86` contract watch: an excluded sender can't hide a breach
+- `c41d5f2` OTLP: packed repeated values count against the element budget
+- `bcefb3f` heals CLI: clean every string from the healer before printing
+- `cd84502` heals CLI: the session file is never readable by others
+- `9497598` Credo
