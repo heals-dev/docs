@@ -25,9 +25,10 @@ workspace folder (ADR-0009).
 | [12-evals.md](12-evals.md) | Measuring heals and agent response quality: metrics, methods, gates |
 | [13-any-stack.md](13-any-stack.md) | Healing apps in any language: Kubernetes, OpenTelemetry, flags, SDKs, polyglot playground |
 | [14-protocol.md](14-protocol.md) | The language-neutral probe protocol (1.2: delivery acknowledgements) |
-| [15-cryptography.md](15-cryptography.md) | Crypto inventory and profile: TLS 1.3, hybrid post-quantum, ML-DSA-87 (NSA PP-26-4956) |
+| [15-cryptography.md](15-cryptography.md) | Crypto inventory and profile: TLS 1.3, ML-KEM-1024 on every probe and SDK, ML-DSA-87 (NSA PP-26-4956) |
 | [16-how-it-works.md](16-how-it-works.md) | How the built system works end to end: signals, probes in Elixir and Go, HTTP ingest, the probe link, identity, triage, introspection, healing (runbooks, policy gate, signed treatments, verification, rollback, intent log), configuration |
 | [17-testing.md](17-testing.md) | What we test and how: principles, every suite, CI, live checks before a release, known gaps |
+| [18-security-audits.md](18-security-audits.md) | Every security audit run: what it found and how each finding was fixed |
 | [adr/0011-sdk-repositories.md](adr/0011-sdk-repositories.md) | Each SDK in its own, self-contained repository; protocol synced from app |
 | [18-approvals-and-heal-modes.md](18-approvals-and-heal-modes.md) | Proposal: how approval requests reach people and how they answer; heal modes set through the SDK (in place, elsewhere first, dry run) |
 | [adr/](adr/) | Architecture Decision Records |
