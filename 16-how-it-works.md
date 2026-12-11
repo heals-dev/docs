@@ -364,7 +364,8 @@ incident opened/updated ──telemetry──► Healer.Healing
                                          ▼
                                   Policy.decide ──► treatment row + "proposed" in intent log
                                          │
-              deny ◄─────────────────────┼──────────► approve / suggest ── approve/1 ──┐
+              deny ◄─────────────────────┼──────────► approve / suggest ── approval ───┐
+                                         │                     request: people answer  │
                                          │ auto                                        │
                                          ▼                                             │
                                   Healing.Executor ◄───────────────────────────────────┘
@@ -462,7 +463,7 @@ Checked in order; the first that applies decides:
 
 Each decision is stored with the treatment in the `treatments` table, and as
 `proposed` in the intent log. `auto` starts an executor at once. `approve` and
-`suggest` wait for `Healer.Healing.approve/1`.
+`suggest` open an approval request and wait for people (8j).
 
 ### 8e. Executor (`Healer.Healing.Executor`, one process per treatment)
 
@@ -550,6 +551,10 @@ shows.
 The events are:
 
 - planning: `proposed`, `approved`;
+- approvals (8j): `approval_requested`, `approval`, `approval_denied`,
+  `approval_expired`, `approval_void`; and, with no treatment,
+  `approver_saved`, `approver_token_issued`, `approver_tokens_revoked`,
+  `approver_disabled`, `kill_switch`;
 - each step: `apply_intent`, `applied`, `step_failed`, `not_sent`;
 - verifying: `verifying`, `kept`, `not_healthy`;
 - rolling back: `rollback_intent`, `undone`, `undo_failed`, `cannot_undo`,
@@ -612,6 +617,57 @@ the healer proposed it, `rollback_rollout` was applied (the Kubernetes update
 itself took 6 ms); the healthy pod was back within 8 s, and the treatment was
 kept after the 10 s grace and 30 s settle window.
 
+### 8j. Approvals (`Healer.Approvals`)
+
+Built on branch `approvals` ([18](18-approvals-and-heal-modes.md), ADR
+[0013](adr/0013-approvals.md)).
+
+```
+gate: approve | suggest ──► treatment awaiting_approval | suggested
+                                 │
+                     Approvals.open: request (steps hash, required, expiry) ── approval_requested
+                                 │                                  │
+                                 │                 Channel.notify ──┴──► webhook: signed POST (queue, retries)
+                                 ▼
+  answers: API + heals CLI (token) │ webhook callback (signed, relayed) │ IEx (approve/2, deny/2)
+                                 │  Channel.verify: who, how proven
+                                 ▼
+             Healing.decide (one process) ── Approvals.check:
+               pending? in time? same plan? role? exact hash? not the proposer?
+               not twice? deny has a reason? enough direct approvers?
+                                 │
+        deny ── approval_denied ─┤── approve, more needed ── approval
+                                 │── approve, last one ── rebind + Policy.recheck
+                                 │                         ── approval, approved ── executor
+        sweep (5 s): expired ── approval_expired │ plan changed ── approval_void
+```
+
+- **Request.** One per waiting treatment, in `approval_requests`, with a
+  frozen view (incident, verdict, steps with level and blast radius, gate
+  decision, proposer, advice), `steps_hash`, `required`, `expires_at`.
+  Bounded: 20 pending per patient, 1000 in all (past that: `denied
+  approval_queue_full`). A waiting treatment without one (older rows) gets
+  one from the sweep.
+- **Steps hash.** SHA-384 of the canonical JSON of `["heals-approval-v1",
+  treatment id, patient, executor, level, [[remedy, params, reversibility],
+  ...]]`, map keys sorted.
+- **Required and expiry.** By reversibility and level (default 1 reversible,
+  2 forward-only, 2 level 4; 30 min), per patient glob.
+- **Approvers.** `approvers` (id, name, roles `glob=role`, relays) and
+  `approver_credentials` (personal tokens as PBKDF2-HMAC-SHA-384 hashes; an
+  OIDC subject later). `mix healer.approvers`.
+- **Decisions.** `approval_decisions`: approver, approve or deny, reason,
+  channel (`api`, `iex`, `webhook:<id>`), relayed, time; one per approver and
+  request.
+- **End states.** The treatment becomes `approved` and runs, or `denied`,
+  `expired`, `void` and never runs. Its incident gets no new proposal while
+  the request is pending, nor within the cooldown after it ended.
+- **Sweep.** Every `sweep_ms` (5 s) the healer process expires due requests,
+  voids those whose runbook now gives another plan, opens missing requests
+  and prunes old callback nonces.
+- **Kill switch.** `Healing.kill_switch/2` (IEx, or `POST /v1/kill-switch`
+  for the `kill_switch` role): logged first, until the next restart.
+
 ## 9. Learning down the ladder
 
 Built on branch `phase-4` (Phase 4). Deterministic: no model. Details,
@@ -636,7 +692,7 @@ incident, no runbook ──► Healing.propose(incident, steps, by:) ──► g
 - **Operator proposals.** `Healer.Healing.propose/3` lets a human propose a
   treatment for an open incident no runbook treats. It goes through the gate
   like a runbook's and never runs on its own (`operator_proposed`).
-  `approve/2` records who approved. Treatments now carry `origin`
+  Someone other than the proposer approves it (8j). Treatments now carry `origin`
   (`runbook` | `operator`), `proposed_by` and `advice`.
 - **Scribe.** When an incident closes (and nothing of it is in flight) a
   report is written once: incident, signal counts by kind and sender, each
@@ -682,6 +738,10 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_SIGNING_KEY` | Private treatment signing key file; without it the healer sees but can't act |
 | `HEALS_AUTONOMY` | `observe`, `assist` (default) or `autopilot` |
 | `HEALS_KILL_SWITCH=1` | Every patient drops to `observe` |
+| `HEALS_APPROVALS_TLS_CERT`, `HEALS_APPROVALS_TLS_KEY` | HTTPS for the approvals API (default: the ingest certificate) |
+| `HEALS_APPROVALS_IP`, `HEALS_APPROVALS_PORT` | Approvals API address (default 127.0.0.1:7490) |
+| `HEALS_APPROVAL_WEBHOOKS_FILE` | Approval webhooks, a JSON list (mode 0600) |
+| `HEALS_APPROVAL_EXPIRY_MS` | How long a request stays open (default 30 min) |
 
 Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
 timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
@@ -697,20 +757,30 @@ learned runbooks never graduate), `demote_window` 5 and `demote_after` 2,
 `cache_ms` 5 s for database runbooks, `max_pending_per_patient` 20, and
 `similar` bounds (30 days, scan 500, minimum similarity 0.3, 2 s timeout).
 
+Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
+(`reversible: 1, forward_only: 2, level_4: 2`), per-patient-glob `patients`,
+`max_pending_per_patient` 20 and `max_pending_total` 1000, `sweep_ms` 5 s,
+`token_iterations` 210,000, `channels`, `identities`, `webhooks`,
+`webhooks_file`, `webhook_delivery` (queue 1000, 4 at once, 8 attempts,
+1–60 s backoff, 10 s timeout), `callback_skew_s` 300. The API
+(`:approvals_api`): `ip`, `port`, `tls`, `rate_limit` (per address 10/s burst
+30, per token 5/s burst 20).
+
 ## 11. Built and planned
 
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
 | Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP (protobuf/JSON) | Configurable health contracts (OPA/Rego) |
 | Kubernetes remedies: rollback, scale, restart, scoped to the patient's label | NetworkPolicy isolation, ConfigMap revert, OpenFeature flag remedy |
-| Go admission library (`protocol/admission`), conformance-checked | Approval delivery and heal modes ([18](18-approvals-and-heal-modes.md)) |
+| Go admission library (`protocol/admission`), conformance-checked | Heal modes ([18](18-approvals-and-heal-modes.md)) |
 | Probe protocol 1.2 with delivery acknowledgements | Treatment results redelivered after a reconnect |
 | mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |
-| Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, not only `approve/1` |
+| Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, chat and email; OIDC approvers |
 | Read-only introspection; Go, Python, Rust SDKs | Agents (Phase 3) |
 | Healing: runbooks, policy gate, signed steps, settle-window verification, rollback, freeze, hash-chained intent log | Durable spooling of unacknowledged batches |
 | Probe executor with the 8 admission checks, undo refs, kill switch, rate limit | |
 | Learning (Phase 4): operator proposals, Scribe reports, candidates promoted by a human, learned runbooks with records, similar incidents | Agent-written summaries and proposals (Phase 3) |
+| Approvals: requests bound to exact steps, expiry, named approvers with roles and personal tokens, two people for forward-only and level 4, the approvals API, the `heals` CLI, signed webhooks and callbacks | FIDO/biometric approval (exploration) |
 
 Known limits: unacknowledged batches and probe-side undo data are in memory
 only (a probe restart loses them); a treatment result sent while the link is

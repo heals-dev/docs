@@ -17,3 +17,4 @@ Format: short context → decision → consequences. Status is one of
 | [0010](0010-cryptography-profile.md) | Cryptography profile: TLS 1.3, hybrid post-quantum, ML-DSA-87 | Proposed |
 | [0011](0011-sdk-repositories.md) | Each SDK in its own, self-contained repository | Accepted |
 | [0012](0012-learning-down-the-ladder.md) | Learning down the ladder: human-promoted, exact, deterministic | Accepted |
+| [0013](0013-approvals.md) | Approvals that reach people: exact steps, named approvers, one channel interface | Accepted |

@@ -68,6 +68,13 @@ built). The healer can produce and keep these for patients it observes.
 | Compromised LLM provider/model | Local-first models with checksummed weights; models can only propose |
 | Healer ↔ probe channel abuse | **No plain distributed Erlang across trust boundaries** (see below); mTLS, narrow protocol |
 | Insider misuse | RBAC, approvals with two people for irreversible remedies, tamper-evident audit log |
+| One person approves their own risky change | Approvals ([18](18-approvals-and-heal-modes.md)): the proposer can't approve their own proposal; nobody counts twice; two distinct approvers for forward-only and level 4 by default, more per patient |
+| An approval reused for a different change | Each request is bound to a SHA-384 hash of the treatment's exact steps; an answer names the hash it saw; a changed plan or runbook voids the request |
+| Nobody answers, and the change happens anyway | Never: an expired request leaves its treatment unrun; a new proposal starts over under cooldown and budgets |
+| A stolen approver token | Tokens are 256-bit, stored as PBKDF2-HMAC-SHA-384 hashes, sent only over TLS (or loopback), rate-limited per address and token; revoking takes effect on the next request; a token alone is one approval, and roles limit it to its patients |
+| A forged, replayed or invented webhook answer | The callback is signed with its own secret over every field, fresh within 5 minutes, single-use nonce in Postgres; the approver must exist, opt in to that webhook and hold the role; a two-person request needs one approver signed in to the healer itself |
+| Approval requests flood the people or the healer | 20 pending per patient, 1000 in all (past that: denied, never left waiting unseen); one request per incident at a time; webhook queue bounded; API bodies capped at 16 KiB |
+| An approval slips past a changed situation | The last approval re-runs the gate's checks (verdict, busy, frozen, budgets, the probe's offer) before anything runs |
 | Our own supply chain compromised | Section below |
 | A pod in a patient's namespace forges symptoms for a Deployment (heal-k8s) | The right to create pods in a patient's namespace is authority over that patient: grant it only to people and controllers you'd trust to restart or roll it back. heal-k8s still raises the bar: a pod must be in the Deployment's current ReplicaSet, run its template and carry a controller-made name, and a Deployment-level remedy needs the same symptom from min(2, replicas) such pods |
 

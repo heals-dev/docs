@@ -81,7 +81,7 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `runtime_test.exs` | The OTP floor per release line, including below-floor and unsupported lines |
 | `keys_test.exs` | A generated key file (private at mode 0600) signs what the pinned public file verifies; bad files are errors, not keys |
 
-### healer — 278 tests, 95.8% coverage (as of app commit `7148f0c`; the table lists the main suites)
+### healer — 342 tests, 96.1% coverage (as of app commit `ed77a2f`, branch `approvals`; the table lists the main suites)
 
 | File | Proves |
 |---|---|
@@ -99,7 +99,21 @@ the system works: [16-how-it-works.md](16-how-it-works.md).
 | `healing/healing_test.exs` (6) | End to end over real gRPC with a real `HealProbe` and a pinned ML-DSA-87 key: a degraded patient is treated, verified healthy and kept; a relapse during the settle window rolls back every reversible step; a step the probe refuses rolls back the steps before it; level 3 waits for approval and runs once approved; no connected probe means `verdict_unknown` and nothing runs; a failing undo freezes the patient and the next proposal is denied `frozen` |
 | `learning/ladder_test.exs` (2) | Learning end to end over real gRPC with a real `HealProbe`: an incident no runbook treats; an operator's proposal waits for approval (`operator_proposed`), is approved and kept, and becomes a candidate with the exact trigger and scope; nothing becomes a runbook without a named human; after promotion the next identical incident is proposed by the learned runbook and still waits for approval (`learned_assist`) with advice from the first; its run goes to the runbook's record, not a new candidate; both reports are written; the intent log verifies. A treatment rolled back in its settle window never becomes a candidate |
 | `learning/learning_test.exs` (42) | **Candidates**: only kept (never rolled back, frozen, denied, unapproved or a runbook's own run); never when any sender of the incident is outside the treatment's senders, nor from signals alone, an overflow incident or steps not all applied; evidence and pending candidates capped; a promoted trigger takes no more. **Promotion**: `by` required and never `heals`; exact scope copied; config names never taken; rejected stays rejected; retired never matches; names keep only safe characters. **Learned runbooks**: exact match, config first, the cache (TTL, invalidation, a database that can't be read); demotion after 2 of 5; graduation off by default, after n kept in a row when on, never at level 3, forward-only or before the last change; config runbooks' records. **Gate**: `tighten` only ever turns auto into approve. **Operator proposals**: every input checked, a raising one doesn't take the healer down. **Scribe**: written once; update, delete and a second summary refused by the database; outcomes; a peer's backticks, newlines and pipes stay in one code span. **Similar**: tiers and scores, outcomes, advice wording, bounded by limit, window, scan and text size. **Server**: startup sweep, a bad event, disabled. **CLI and Mix task** |
+| `approvals/approvals_test.exs` (23) | **Rules**: one approver for reversible level 3, two for forward-only and level 4, per patient glob, clamped; the steps hash covers id, patient, executor, level, steps and params in any key order. Refusals: wrong role, deny-only can't approve, unknown approver, no `by`, deny without a reason, self-approval, the same person twice, a stale hash. A changed treatment or a changed or retired runbook voids the request; an expired one never runs (on answer or by sweep); bounds per patient and in total deny with `approval_queue_full`; orphan treatments get a request; the gate's recheck at the last approval leaves earlier approvals in place. Intent log order (`approval` before `approved` before `apply_intent`) and `verify/0`; a pending request blocks re-proposals for its incident; the kill switch is logged first; a raising answer doesn't take the healer down |
+| `approvals/approvers_test.exs` (9) | Globs and roles; role parsing refuses junk and scoped `kill_switch`; save validates, is bounded (1000) and audited; tokens: format, only a PBKDF2 hash stored (redacted in inspect), wrong secret, unknown credential, rotation revokes, revoke and disable take effect, no token in the intent log; pluggable identity methods; `mix healer.approvers` |
+| `approvals/router_test.exs` (15) | The API: no token, wrong token, throttled failures (a valid token still passes), revoked token; whoami; list and show only patients the approver has a role for (`404` otherwise, nor answerable); approve needs and checks the hash; deny needs a reason; partial approvals, expired (`410`), policy refusals (`409`); body cap and JSON; rate limits per token and per address; the kill switch role; API and IEx share the rules; plaintext only on loopback |
+| `approvals/webhook_test.exs` (17) | Config refusals (short or equal secrets, http off loopback, bad ids, patients, CA file, duplicates; JSON file). Deliveries to a real local receiver: signature verified as documented, no secrets in the body, update events, only the webhook's patients, retries with the same delivery id then giving up, bounded queue, unreachable and https errors. Callbacks: a relayed approval counts; refused for a wrong secret, malformed or missing signature, unknown webhook, old or future timestamp, malformed fields, unknown approver, approver who didn't opt in, wrong role, patient outside the webhook's scope, stale steps, deny without a reason, a **replayed nonce**, a webhook with no callback secret, nonce table full; relays alone can't complete a two-person request; per-webhook rate limit |
 | `healing/edges_test.exs` (5) | A step no probe can take times out and rolls back; an executor crash leaves the treatment `interrupted`; treatments left mid-flight are interrupted at startup; approving something not waiting; no signing key, no signing |
+
+### heals CLI — 15 tests, 99% coverage
+
+`apps/heals_cli/test/cli_test.exs`: usage and exit codes; the token from a
+file (warning when others can read it) or the environment, never a flag;
+list, show, approve (sends the hash it printed; `--steps-hash` refuses a
+changed request), deny (needs a reason), whoami, kill switch; ids escaped
+into one path segment; every refusal explained; https needs a CA file and
+offers only TLS 1.3 with ML-KEM groups, SNI off for IP hosts; plain http only
+to loopback; a real request over loopback.
 
 ### patient zero — 28 tests, 99% coverage
 
@@ -156,7 +170,7 @@ toolchain and `x/net` 0.64.0.
 **Coverage exclusions:** generated code only (`Heals.V1.*` from the probe
 protocol, `Opentelemetry.Proto.*` from the vendored OTLP schema) and test
 support modules (`Healer.DataCase`, `Healer.TestPKI`, `Healer.TestRemedies`,
-`Healer.LearningFixtures`). Generated code is also excluded from formatting.
+`Healer.LearningFixtures`, `Healer.ApprovalFixtures`). Generated code is also excluded from formatting.
 
 ## Before a release: live checks
 
@@ -176,6 +190,7 @@ changelog. Done so far:
 | Official OpenTelemetry Go exporter | Protobuf with gzip, error span becomes an incident with hex trace id |
 | **heal-k8s acts** (kind) | `checkout` deployed a crashing revision (`FAULT=crash`, revision 2). The healer proposed runbook `checkout/crash_loop_after_deploy`; `rollback_rollout` was applied 33 ms later (the Kubernetes update took 6 ms); the healthy pod was back within 8 s; kept after the 10 s grace and 30 s settle window. The cluster was deleted afterwards |
 | **Learning down the ladder** (`tools/dev/learning-demo.sh`) | An operator's approved, kept fix became a candidate, a human promoted it, and the next identical incident was proposed by the learned runbook, waited for approval and was kept; report and similar incidents printed by `mix healer.learning` (below) |
+| **Approvals** (`tools/dev/approvals-demo.sh`) | A level 3 reversible treatment listed by `heals approvals` and approved by one person with `heals approve` over TLS; a forward-only one approved by carol through the signed webhook callback and by alice through the CLI, bob (deny only) refused; both kept; the intent log verified (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
 
 ### Learning down the ladder, live
@@ -221,6 +236,81 @@ learned/learning_demo/crash/8f5462729592  [learned, database, assist]  runs 1: k
 For the second incident the step was applied 14 ms after alice's approval.
 The script stopped the healer it started; no process was left running.
 
+### Approvals, live
+
+`tools/dev/approvals-demo.sh` (app commit `ed77a2f`), run on 12 Dec 2026
+against a real healer in its own database (`heals_approvals_demo`), with the
+approvals API on `https://localhost:7490` (dev P-384 certificates), the
+`heals` CLI escript, and `tools/dev/approvals_receiver.py` as the webhook
+receiver on 127.0.0.1:7491. Approvers from `mix healer.approvers`: alice
+(`approvals_demo=approve`), bob (`*=deny`), carol (`approvals_demo=approve`,
+relays `oncall`); each token printed once into a file with mode 0600. Settle
+window shortened to 3 s.
+
+```
+21:36:28  receiver: listening on 127.0.0.1:7491, relaying as carol
+21:36:29  probe linked: approvals_demo, remedies failover_db (L3, reversible), purge_queue (L3, forward-only)
+21:36:29  == 1. the primary database fails: a level 3 reversible treatment waits for one approver
+21:36:30  receiver: verified dev.heals.approval.requested (delivery 47a865ba): request b2af23ef approvals_demo failover_db reversible, state pending, approvals 0/1
+21:36:30  treatment 087b60df-ae7c-4b58-aa72-39a507fa962d: awaiting_approval (The primary database is down: fail over to the replica. (needs_approval))
+
+alice$ heals approvals
+  b2af23ef-c93c-4ede-a71c-7b029d8cf605  approvals_demo  level 3 reversible  failover_db  approvals 0/1  expires 2026-12-11T22:06:30.031222Z
+
+21:36:31  receiver: verified dev.heals.approval.updated (delivery fcbc6916): request b2af23ef approvals_demo failover_db reversible, state approved, approvals 1/1
+
+alice$ heals approve b2af23ef-c93c-4ede-a71c-7b029d8cf605 --reason "replica is healthy, failing over"
+  Approving:
+    step 1       failover_db {}  (reversible, level 3, blast radius application)
+    steps hash 9527604e94c01302d67d69165e911f820948e491a7354e9b3df88e9bb2832a38b8ed82c1614be5a6205d7a3b890081ea
+  Approved: the treatment starts now.
+
+21:36:34  treatment 087b60df-ae7c-4b58-aa72-39a507fa962d: kept; database ok
+21:36:34  == 2. the orders queue is poisoned: a forward-only treatment needs two distinct approvers
+21:36:35  receiver: verified dev.heals.approval.requested (delivery 4f6e8807): request d2a52cba approvals_demo purge_queue forward-only, state pending, approvals 0/2
+21:36:35  receiver: relayed carol's approval of d2a52cba-3201-48de-9986-a99804ece74c: 200 {"state":"pending","remaining":1}
+21:36:35  receiver: verified dev.heals.approval.updated (delivery 00562950): request d2a52cba approvals_demo purge_queue forward-only, state pending, approvals 1/2
+21:36:35  treatment 5aaf2774-ee01-4593-bba5-108ad33edbed: awaiting_approval (The orders queue is poisoned: purge it. (needs_approval))
+21:36:35  the webhook receiver gets the signed request and relays carol's approval
+
+alice$ heals show d2a52cba-3201-48de-9986-a99804ece74c
+  Request d2a52cba-3201-48de-9986-a99804ece74c  (pending)
+    patient      approvals_demo
+    incident     9ec8acd0-d433-4daa-881e-719f3d7b92a0: crash queue/orders 
+                 1 signal(s), first 2026-12-11T21:36:34.973557Z, last 2026-12-11T21:36:34.973557Z
+    verdict      degraded (last failure 2026-12-11T21:36:34.973557Z)
+    proposed by  runbook approvals_demo/queue_purge 
+    gate         approve: The orders queue is poisoned: purge it. (needs_approval)
+    level        3, forward-only
+    step 1       purge_queue {}  (forward_only, level 3, blast radius application)
+    steps hash   84b6861ff4ad9b1a55b5161b869c9e8fa83ef1d503ed0bdaddf8a1a6a26beeedf9ba244a4645d7e373dfa2ddb4d3bf54
+    approvals    1 of 2
+    approved by carol via webhook:oncall at 2026-12-11T21:36:35.162452Z: approved by carol in the on-call tool
+    expires      2026-12-11T22:06:35.114872Z
+    advice       -
+    timeline     15 proposed, 16 approval_requested, 17 approval
+
+21:36:35  bob may only deny; he tries to approve
+
+bob$ heals approve d2a52cba-3201-48de-9986-a99804ece74c
+  refused (403): you don't have the role for this
+
+21:36:36  receiver: verified dev.heals.approval.updated (delivery 85722b56): request d2a52cba approvals_demo purge_queue forward-only, state approved, approvals 2/2
+
+alice$ heals approve d2a52cba-3201-48de-9986-a99804ece74c --reason "poison message confirmed"
+  Approving:
+    step 1       purge_queue {}  (forward_only, level 3, blast radius application)
+    steps hash 84b6861ff4ad9b1a55b5161b869c9e8fa83ef1d503ed0bdaddf8a1a6a26beeedf9ba244a4645d7e373dfa2ddb4d3bf54
+  Approved: the treatment starts now.
+
+21:36:40  treatment 5aaf2774-ee01-4593-bba5-108ad33edbed: kept; queue ok
+21:36:40  intent log for 5aaf2774-ee01-4593-bba5-108ad33edbed: proposed approval_requested approval approval approved apply_intent applied verifying kept
+21:36:40  intent log verifies: :ok
+```
+
+The script stopped the healer and the receiver it started and removed its
+temporary secrets; no process was left running.
+
 ### The Go SDK, live
 
 `tools/dev/sdk-demo.sh`: checkout with its payment gateway down reports each
@@ -248,5 +338,7 @@ SDK. Every order succeeded from then on, and the treatment was kept after the
 - **Learning is tested at small scale.** Similar-incident lookup and the
   Scribe are bounded by design (window, scan, limits, timeouts), but not yet
   measured against a large incident history.
+- **Approvals at scale.** Requests, nonces and webhook queues are bounded,
+  but not measured under load; old requests are kept (no retention job yet).
 - **No load or soak tests yet**, and no fuzzing of the protobuf decoders;
   both are planned before the healer runs anywhere shared.
