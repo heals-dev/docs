@@ -33,6 +33,10 @@ treatments unless a probe explicitly allows it for legacy use.
 | Rust SDK (`sdk-rs`) | TLS 1.3, ML-KEM-1024 only (rustls on aws-lc-rs, which has no P-384 hybrid) | **Done**; a server without it is refused | — |
 | Treatment signing (healer → probes) | ML-DSA-87 (default), ECDSA P-384 | **Done**: the healer signs every treatment step (`Healer.Healing.Signer`, key file from `HEALS_SIGNING_KEY`, mode 0600); probes pin public key files (`HealProtocol.Keys`) and refuse anything else | Key rotation with overlapping keys; keys in an HSM or KMS |
 | Intent log | SHA-384 hash chain | **Done** (`Healer.Healing.IntentLog`, `verify/0`) | Signed checkpoints with ML-DSA-87 |
+| Approvals API and `heals` CLI | HTTPS with the heals profile (TLS 1.3, AES-256-GCM, hybrid ML-KEM-1024 first); plaintext only on loopback. The CLI verifies against a pinned CA and offers only ML-KEM-1024 groups | **Done** | mTLS or OIDC for approvers |
+| Approver tokens | 32 random bytes; stored as PBKDF2-HMAC-SHA-384 (16-byte salt, 210,000 iterations), compared in constant time | **Done** (`Healer.Approvals.Approvers`) | — |
+| Approval binding | SHA-384 over the treatment's canonical steps | **Done** (`Healer.Approvals.steps_hash/1`) | — |
+| Approval webhooks | HMAC-SHA-384 on each delivery and on each callback (separate secrets, 32+ bytes), timestamps within 5 min, single-use nonces; deliveries over verified TLS 1.3 | **Done** (`Healer.Approvals.Webhook`) | — |
 | Probe identity | X.509, SPIFFE URI SANs, dev CA on P-384 or ML-DSA-87 (`HEALS_CERT_ALG=mldsa87`) | **Done** (dev CA); fails closed: under TLS a stream without a readable certificate reports for no one | Bring-your-own CA (cert-manager, SPIRE, Vault PKI) |
 | HTTP ingest (Alertmanager, OTLP) | HTTPS with the same profile (`HEALS_INGEST_TLS_CERT/KEY`), bearer token; plaintext only on loopback, the healer refuses to start otherwise | **Done** | mTLS for senders that support it |
 | Healer ↔ Postgres | Verified TLS (`HEALS_DB_CA`, TLS 1.3, AES-256-GCM) for any non-loopback host; the healer refuses to start otherwise | **Done** | Client certificates for the database |

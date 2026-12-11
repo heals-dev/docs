@@ -1,16 +1,10 @@
-# 18 — Approvals and heal modes (proposal)
+# 18 — Approvals and heal modes
 
-Status: **proposed**. Nothing here is built beyond what exists today:
-
-- The policy gate can decide `approve` or `suggest`; such a treatment is
-  stored as `awaiting_approval` or `suggested` and waits.
-- `Healer.Healing.approve/1` (IEx) approves one; it then runs like any other.
-
-This page writes up the options for two things before we build them:
-
-1. **How an approval request reaches people, and how they answer it.**
-2. **Heal modes set through the SDK**: where a fix is applied, for example
-   in place (the default) or somewhere else first.
+Status: **approvals are built** (app branch `approvals`, ADR
+[0013](adr/0013-approvals.md)): requests, approvers with roles and personal
+tokens, the approvals API, the `heals` CLI, webhooks with a signed callback,
+and IEx, all behind one channel interface. **Heal modes (part 2) are still a
+proposal.**
 
 ## 1. Approvals
 
@@ -19,90 +13,254 @@ This page writes up the options for two things before we build them:
 Unchanged from the gate ([05](05-safety-and-guardrails.md)): by autonomy mode,
 treatment level and reversibility. In `assist` (the default), level 3 and up
 need approval; in `observe`, level 2 and up are suggestions; irreversible and
-level 4 treatments always need a human. Rollback to a known-good state stays
-pre-approved within budget.
+level 4 treatments always need a human. A treatment a person proposed, or a
+learned runbook in `assist`, also waits ([19](19-learning.md)). Rollback to a
+known-good state stays pre-approved within budget.
+
+Every treatment the gate sends to people (`awaiting_approval` or
+`suggested`) gets one **approval request** (`Healer.Approvals`).
+
+### The rules
+
+Every channel hands answers to the same rules, decided one at a time in the
+healer (`Healer.Healing.decide/1`):
+
+| Rule | How |
+|---|---|
+| **Exact steps** | A request is bound to a SHA-384 hash of the treatment id, patient, executor, level and steps (remedy, params, reversibility), keys sorted. An approval names the hash it was shown; another hash is refused (`stale_steps`). If the treatment's steps no longer match, or its runbook now gives another plan (edited or retired), the request is **void** and the treatment never runs |
+| **Distinct people** | `required` approvals from distinct approvers, each with the `approve` role for the patient. Nobody counts twice; the proposer can't approve their own proposal |
+| **Deny** | Any approver with a role for the patient may deny, with a reason. One denial ends the request; the treatment never runs |
+| **Relayed answers** | An answer relayed by an integration (a webhook callback) counts, but a request needing two or more approvals needs at least one from someone signed in to the healer itself (API token or IEx) |
+| **Nobody answered** | A request past its expiry is `expired` and its treatment never runs. **Nothing ever applies because nobody answered.** A still-degraded patient gets a fresh proposal with fresh evidence, after the cooldown, within budgets |
+| **Gate again** | The approval that completes a request re-runs the gate's checks (busy, frozen, budgets, verdict, the probe still offering the steps). If they refuse, nothing is recorded and the request stays pending |
+| **Audited first** | Every request, answer and state change is an intent log entry written before it takes effect: `approval_requested`, `approval` (one yes: who, channel, steps hash, reason), `approved` (all approvers), `approval_denied`, `approval_expired`, `approval_void` |
+| **Bounded** | 20 pending requests per patient, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen |
+
+States: `pending` → `approved` | `denied` | `expired` | `void`. The
+treatment's own state follows: `approved` (then it runs), or `denied`,
+`expired`, `void` (never run). While a request is pending, its incident gets
+no new proposal.
+
+### How many, and for how long
+
+Per patient glob, and by level and reversibility (the most that applies; 1
+to 5):
+
+```elixir
+config :healer, :approvals,
+  expiry_ms: 30 * 60_000,                                   # default
+  required: [reversible: 1, forward_only: 2, level_4: 2],   # default
+  patients: [{"payments/*", [required: [reversible: 2], expiry_ms: 600_000]}]
+```
+
+The first `patients` glob that covers the patient wins. `HEALS_APPROVAL_EXPIRY_MS`
+sets the expiry.
+
+### Approvers
+
+An approver (`Healer.Approvals.Approvers`) has an id (`alice`,
+`alice@example.com`), a display name, roles and relays:
+
+- **Roles** are `glob=role`. The glob covers patients: `*` is any run of
+  characters, and `checkout/*` covers `checkout` and `checkout/production`.
+  Roles add up. `approve`: see, approve and deny. `deny`: see and deny.
+  `kill_switch` (scope `*`): turn the healer's kill switch on or off.
+- **Relays**: the webhooks allowed to relay this person's answers. Empty by
+  default: a webhook can't answer for someone who didn't opt in.
+- **Personal tokens**: `heals_<24 hex>_<43 base64url>`, 32 random bytes. The
+  healer stores only a PBKDF2-HMAC-SHA-384 hash (16-byte salt, 210,000
+  iterations) and compares in constant time. A token is printed once; a new
+  one revokes the old; revoking or disabling works on the next request.
+
+```sh
+mix healer.approvers add alice --by root --name "Alice" --role 'checkout/*=approve' --role '*=deny'
+mix healer.approvers add carol --by root --role 'checkout=approve' --relay oncall
+mix healer.approvers token alice --by root     # prints the token once
+mix healer.approvers revoke alice --by root
+mix healer.approvers disable alice --by root
+mix healer.approvers list
+```
+
+Every change is written to the intent log (`approver_saved`,
+`approver_token_issued`, `approver_tokens_revoked`, `approver_disabled`).
+At most 1000 approvers, 32 roles and 16 relays each. A release has no Mix:
+`Healer.Approvals.CLI.run(argv)` in its remote shell.
+
+**Identity is pluggable.** The API asks each configured identity method
+(`:approvals, identities:`) for the approver behind a bearer token; personal
+tokens are the first. OIDC comes next: a method that verifies an ID token and
+maps its issuer and subject to an approver through a credential
+(`method: "oidc"`, `subject`), so the same roles and rules apply.
 
 ### What a request shows
 
-Every channel shows the same request, built from the treatment record:
+Every channel shows the same request (`Healer.Approvals.present/1`), frozen
+when it is made:
 
 | Field | From |
 |---|---|
-| Patient, environment, incident and its first/last signals | incident and signal events |
-| Verdict and why (e.g. `degraded`: crash at 12:03:11) | health contract |
-| The exact steps: remedy, params, target | treatment steps |
-| Reversibility and blast radius of each step | the remedies' own descriptors |
-| Why the gate asked (e.g. `needs_approval`, level 3) | policy decision |
-| Runbook or agent that proposed it, and its evidence | treatment record |
-| Expiry | request |
-| A link to the full timeline and intent log | console |
+| Patient; incident id, kind, source, subject, signal count, first and last seen | incident |
+| Verdict at the time, and the last failure | health contract |
+| The exact steps: remedy, params, reversibility, level, blast radius, description | treatment steps and the probe's descriptors |
+| Level, reversible or not, executor | treatment |
+| Why the gate asked (`needs_approval`, `operator_proposed`, ...) | policy decision |
+| Runbook or person that proposed it; advice from similar incidents | treatment record |
+| Steps hash, approvals required and given, decisions (who, channel, reason, when), expiry | request |
+| Timeline: the treatment's intent log events (seq, event, time) | intent log |
 
-The request never carries secrets, process state or message contents, the same
-rule as introspection.
+Never signal data, process state, message contents or secrets.
 
-### Who may approve
+### Channels
 
-- **Roles**: approvers are named per patient or environment (for example
-  `checkout/production: sre-oncall`). The healer checks the role, not the
-  channel the answer came from.
-- **Two people** for irreversible (`forward_only`) and level 4 treatments:
-  two distinct approvers; the proposer (a person who triggered a runbook, or
-  an operator) can't be one of them.
-- **Deny** is always allowed for an approver, and ends the request.
+One behaviour, `Healer.Approvals.Channel` (`describe/0`, `deliver/2`,
+`verify/1`), and several channels on at once (`:approvals, channels:`). A
+channel says who answered and how that was proven; it never decides whether
+the answer counts.
 
-### Expiry and timeouts
-
-A request expires (default 30 minutes, set per patient). An expired request
-stays unapplied and is marked `expired`. **Nothing ever applies itself because
-nobody answered.** If the patient is still degraded, a new proposal is made
-with fresh evidence, subject to the usual cooldown and budgets.
-
-An approval is for the exact steps it showed. If the plan changes (a new
-runbook version, different params, a different target), the old approval is
-void and a new request is made.
-
-### How answers are authenticated
-
-- People sign in with the organisation's identity provider (OIDC or SAML),
-  through the console or the CLI.
-- Answers that come from outside the console (a chat button, an email link)
-  carry a **signed action token**: bound to the treatment id, a hash of the
-  exact steps, the action (approve or deny), the intended approver and an
-  expiry. Single use. The healer verifies it and then checks the approver's
-  role; a token alone is never enough for a two-person approval.
-- Tokens are signed with the healer's key (ML-DSA-87, the same profile as
-  treatments).
-
-### Audit
-
-An approval or denial is an event in the intent log, in the same SHA-384 hash
-chain as the treatment: who, through which channel, when, and the step hash
-they approved. `IntentLog.verify/0` covers it.
-
-### Channels: options and trade-offs
-
-| Channel | How it reaches people | How they answer | Good | Costs and limits |
+| Channel | Reaches people | Answers | Proof | Status |
 |---|---|---|---|---|
-| **Console inbox** | Pending requests in the console, filtered by role | Approve or deny in the UI after SSO | Full context, the reference implementation, works air-gapped | People must look; needs the console (Phase 5) |
-| **CLI** | `heals approvals` lists pending requests | `heals approve <id>` / `heals deny <id>` | Small to build, scriptable, works air-gapped and over SSH | Not a notification by itself |
-| **Webhook / CloudEvent** | The healer posts `dev.heals.approval.requested` to a URL the customer sets | Their tool calls the healer's approval API with an authenticated user | Plugs into what they already run: ServiceNow, incident and on-call tools, internal portals; no chat vendor lock-in | They build the last mile; we must document the API well |
-| **Chat**: Slack, Microsoft Teams, Mattermost (self-hosted, air-gap friendly) | A message with the request summary | Approve / Deny buttons carrying signed action tokens; the user is mapped to their identity | Fast, where people already are | One integration per vendor; chat identity must map to SSO; cloud chat isn't available air-gapped (Mattermost is) |
-| **Email** | A message with the summary | One-time links (signed action tokens) that open a confirmation page behind SSO | Universal | Slow, easy to miss, links get forwarded (hence SSO on the confirmation page) |
-| **Mobile push** | The console's mobile app | Approve after device unlock and SSO | Fast | Needs an app; later |
+| **API + `heals` CLI** | People pull pending requests | `heals approve` / `heals deny` | Personal token (Bearer) | **Built** |
+| **Webhook** | Signed POST of each request and change | Signed callback relaying a named approver | HMAC-SHA-384 callback signature, fresh, single use; approver opted in | **Built** |
+| **IEx** | — | `Healer.Healing.approve/2`, `deny/2` with `by:` an approver id | Shell access | **Built** |
+| Console inbox | Pending requests in the console | Approve or deny after SSO | OIDC | Phase 5 |
+| Chat (Mattermost, Slack, Teams) | Message with the summary | Buttons; the chat user mapped to an approver | Signed action token + identity mapping | Later |
+| Email | Message with the summary | One-time link to a confirmation page behind SSO | Signed action token + SSO | Later |
+| FIDO / biometric gate | A prompt on the approver's device | Touch or biometric on a hardware authenticator | WebAuthn assertion (exploring the owner's `human-gate`, github.com/interposed/human-gate) | Later, exploration |
 
-Air-gapped installs: console, CLI, webhook to an internal endpoint, Mattermost
-and internal email all work with no internet access. Nothing in the approval
-path may call a SaaS.
+Air-gapped installs: the API, CLI, webhooks to internal endpoints and IEx
+need no internet. Nothing in the approval path calls a SaaS.
 
-### Recommended first slice
+### The approvals API
 
-1. **The approval API in the healer** (list, approve, deny) with roles, expiry,
-   the two-person rule and intent-log audit. Every channel uses it.
-2. **CLI** on top of it: the quickest useful way to answer.
-3. **Webhook / CloudEvent** so requests reach whatever tool the customer
-   already runs.
-4. **Console inbox** with the console (Phase 5).
-5. **Chat**: Mattermost and Slack first, then Teams. Email and mobile later.
+A separate listener (`config :healer, :approvals_api`, default
+`127.0.0.1:7490`, `Healer.Approvals.Router`):
+
+| Request | What |
+|---|---|
+| `GET /healthz` | Liveness, no token |
+| `GET /v1/whoami` | The approver behind the token, roles, kill switch state |
+| `GET /v1/approvals[?patient=]` | Pending requests the approver may see (at most 200) |
+| `GET /v1/approvals/<id>` | One request; `404` if the approver has no role for its patient |
+| `POST /v1/approvals/<id>/approve` | `{"steps_hash", "reason"?}`: the hash is required |
+| `POST /v1/approvals/<id>/deny` | `{"reason", "steps_hash"?}`: the reason is required |
+| `POST /v1/kill-switch` | `{"on": bool}`, role `kill_switch` |
+| `POST /v1/webhooks/<id>/callback` | A webhook's signed callback (no token) |
+
+- **TLS** with the heals profile (TLS 1.3, AES-256-GCM, hybrid ML-KEM first)
+  from `HEALS_APPROVALS_TLS_CERT/KEY`, or the HTTP ingest's certificate.
+  Without TLS it only starts on loopback.
+- **Limits**: a token bucket per remote address (10/s, burst 30) before
+  anything is read, one per token (5/s, burst 20) and per webhook; wrong
+  tokens are counted per address and past 10 a minute get `429`. Bodies at
+  most 16 KiB of JSON.
+- **Refusals** are a status and a code: `401 unauthorized`, `403 forbidden |
+  self_approval | needs_direct_approver | not_relayed | unknown_approver`,
+  `404 not_found`, `409 stale_steps | already_decided | void | not_pending:* |
+  policy:* | replayed`, `410 expired`, `422 steps_hash_required |
+  reason_required`, `429`.
+
+### The `heals` CLI
+
+An escript (`apps/heals_cli`, `mix escript.build`) with nothing but OTP and
+Elixir, so it runs wherever Erlang runs, air-gapped included:
+
+```sh
+export HEALS_URL=https://healer.internal:7490 HEALS_CA=/etc/heals/ca.crt
+export HEALS_TOKEN_FILE=~/.config/heals/token        # mode 0600; or HEALS_TOKEN
+heals approvals [--patient checkout]
+heals show <id>
+heals approve <id> [--reason "..."] [--steps-hash <hash from show>]
+heals deny <id> --reason "..."
+heals whoami
+heals kill-switch on|off
+```
+
+HTTPS is verified against the pinned CA file only (never the system store),
+TLS 1.3, ML-KEM-1024 groups only; plain http only to loopback. The token is
+read from a file or the environment, never argv, and a token file others can
+read gets a warning. `approve` fetches the request, prints the steps and
+their hash, and approves that hash; `--steps-hash` approves only if the
+request still has the hash you saw. `--json` prints the API's answers.
+
+### Webhooks
+
+Configured inline or in a JSON file (`HEALS_APPROVAL_WEBHOOKS_FILE`, mode
+0600):
+
+```json
+[{"id": "oncall", "url": "https://oncall.internal/heals",
+  "secret": "<32+ bytes>", "callback_secret": "<32+ other bytes>",
+  "patients": ["checkout/*"], "ca_file": "/etc/heals/oncall-ca.pem"}]
+```
+
+**Deliveries.** Each new request (`dev.heals.approval.requested`) and each
+change (`dev.heals.approval.updated`) is POSTed as JSON: the request as every
+channel shows it, and the callback path. No secrets. Headers:
+
+```
+heals-delivery:  <uuid, the same on every retry>
+heals-timestamp: <unix seconds of this attempt>
+heals-signature: v1=<hex HMAC-SHA-384(secret, "<timestamp>.<delivery>.<raw body>")>
+```
+
+A receiver verifies by recomputing the HMAC over the exact body bytes,
+comparing in constant time, refusing a timestamp more than 5 minutes off,
+and dropping a delivery id it has seen. Any 2xx is success; otherwise up to 8
+attempts with exponential backoff (1 s doubling to 60 s, with jitter), 10 s
+per attempt, at most 64 KiB of answer read. The queue holds 1000 events
+(waiting, in flight or due for a retry); past it new events are dropped and
+logged, which never decides anything. `https` URLs are verified (TLS 1.3,
+`ca_file` or the system's CAs); `http` only to loopback. Only patients in the
+webhook's `patients` are sent.
+
+**Callbacks.** `POST /v1/webhooks/<id>/callback`:
+
+```json
+{"request_id": "...", "steps_hash": "...", "decision": "approve",
+ "approver": "carol", "timestamp": 1797024443, "nonce": "<16-64 [A-Za-z0-9_-]>",
+ "reason": "..."}
+```
+
+with `heals-signature: v1=<hex HMAC-SHA-384(callback_secret, S)>`, where S is
+these lines joined by `\n`: `heals-callback-v1`, the webhook id,
+request_id, steps_hash, decision, approver, timestamp, nonce, reason (empty
+if none; last, so it may hold newlines).
+
+The answer counts only if, in this order: the webhook exists and has a
+callback secret; the fields are well formed; the signature holds (constant
+time); the timestamp is within 5 minutes; the nonce was never used by this
+webhook (kept in the database until it could no longer be fresh, so a restart
+doesn't reopen replays; at most 10,000 per webhook, past that answers wait);
+the approver exists, is enabled and lists this webhook in `relays`; then the
+usual rules: role for the patient, the patient in the webhook's `patients`,
+not the proposer, not twice, the exact steps, and for two or more approvals
+at least one direct approver.
+
+**Threat model of this channel.**
+
+| Threat | What stops it |
+|---|---|
+| Forged or altered delivery to the receiver | HMAC-SHA-384 over timestamp, delivery id and exact body; receivers check it |
+| Replayed delivery | Timestamp within 5 min; delivery id seen once (receiver) |
+| Forged callback | HMAC-SHA-384 with a separate callback secret over every field and the webhook id |
+| Replayed callback | Timestamp within 5 min, nonce single use per webhook, stored in Postgres |
+| A callback for a request or steps other than shown | The request id and steps hash are signed; a changed plan voids the request |
+| The integration invents an approver | The approver must exist, be enabled, opt in to this webhook (`relays`) and hold the role |
+| The callback secret leaks | The holder can answer as any approver who opted in to that webhook, for that webhook's patients only, never as the only approval of a two-person request. Rotate the secret; remove the relay |
+| The webhook endpoint is compromised | It sees requests (no secrets) and can relay as above; it can't widen scope or skip the gate |
+| Delivery flood or slow receiver | Bounded queue, per-attempt timeout and answer cap; deliveries are advisory |
+| Secrets in payloads | None: no tokens, no secrets, no signal data |
+
+## Deferred
+
+- **OIDC** for approvers (next): an identity method behind the same
+  interface.
+- **Chat** (Mattermost, Slack, Teams) and **email**: channels behind
+  `Healer.Approvals.Channel`, with signed action tokens.
+- **FIDO / biometric approval** through the owner's human-gate project: an
+  exploration.
+- **Console inbox** with the console (Phase 5).
+- Old requests are kept; a retention job is not built yet.
 
 ## 2. Heal modes
 

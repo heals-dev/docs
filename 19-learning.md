@@ -239,9 +239,10 @@ writers in different OS processes take turns instead of colliding on a seq.
 A release has no Mix: in its remote shell use the same functions
 (`Healer.Learning.promote/2`, ...) or `Healer.Learning.CLI.run(argv)`.
 
-To propose and approve: `Healer.Healing.propose/3` and
-`Healer.Healing.approve/2` in IEx (approvals that reach people are
-[18](18-approvals-and-heal-modes.md)).
+To propose: `Healer.Healing.propose/3` in IEx. A proposal is answered like
+any approval request ([18](18-approvals-and-heal-modes.md)): `heals approve`,
+a webhook, or `Healer.Healing.approve/2` with `by:` a named approver, who
+can't be the proposer.
 
 ## Security rules
 
@@ -253,7 +254,8 @@ become a way in.
    make one.
 2. **Only kept treatments teach.** Rolled back, frozen, denied or never-run
    treatments never become candidates, and neither does one no human
-   approved.
+   approved: the `approved` intent log entry must name its approvers
+   (`approvers`), real approver ids, never `heals`.
 3. **Promotion is always human.** `by:` is required, can't be `heals`, and is
    written to the intent log with what was promoted. Graduation is off by
    default, and when on it never applies to level 3+ or forward-only
