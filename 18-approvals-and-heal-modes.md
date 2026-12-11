@@ -111,6 +111,8 @@ HEALS_OIDC_CA=/etc/heals/idp-ca.pem                    # optional: pin the provi
 HEALS_OIDC_MAP_BY=subject                              # or subject,email
 HEALS_OIDC_EMAIL_DOMAINS=example.com                   # required for email
 HEALS_OIDC_TOKEN_TYPES=id_token                        # or access_token (RFC 9068) with HEALS_OIDC_AUDIENCE
+HEALS_OIDC_GROUP_ROLES='oncall:checkout/*=approve;admins:*=kill_switch'   # off unless set
+HEALS_OIDC_GROUPS_CLAIM=groups                         # the default
 ```
 
 or several in config, with roles from groups:
@@ -224,7 +226,22 @@ secret.
 
 Provider setup: a public client (`heals-cli`) with the device grant on, the
 `openid` scope (plus `email` for `map_by: :email`, a groups claim for
-`group_roles`), and ID tokens signed with an asymmetric key.
+`group_roles`), and ID tokens signed with an asymmetric key. Run for real
+against Keycloak 26.8 ([17](17-testing.md), "OIDC sign-in, live"): a public
+client with `oauth2.device.authorization.grant.enabled`, and a
+group-membership mapper with `full.path: false` for `groups`. Keycloak signs
+with RS256 by default; set the realm to ES384 or EdDSA if you prefer.
+
+**SAML-only identity providers.** heals speaks OIDC only; SAML is not
+planned in heals itself. A broker covers SAML-only organisations: Keycloak
+(or Dex with its SAML connector, or Authentik) federates with the SAML IdP
+as an identity-provider broker and issues OIDC tokens to heals, mapping SAML
+attributes (NameID, email, groups) to the `sub`, `email` and `groups`
+claims. Everything above then applies unchanged. Two things to set at the
+broker: a stable `sub` (Keycloak's user id for the brokered user, or map a
+persistent NameID), and `email_verified` only if the SAML IdP really
+verifies addresses, since `map_by: :email` trusts it. This was not run
+here; only the OIDC side was.
 
 **Threat model of OIDC sign-in.**
 

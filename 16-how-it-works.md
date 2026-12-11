@@ -789,6 +789,7 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_OIDC_CA` | Pin the provider's CA (default: the system's CAs) |
 | `HEALS_OIDC_MAP_BY`, `HEALS_OIDC_EMAIL_DOMAINS` | `subject` (default) or `subject,email`; email mapping needs the domains |
 | `HEALS_OIDC_TOKEN_TYPES`, `HEALS_OIDC_AUDIENCE` | `id_token` (default) or `access_token` (RFC 9068), and the access tokens' audience |
+| `HEALS_OIDC_GROUP_ROLES`, `HEALS_OIDC_GROUPS_CLAIM` | Roles from groups (`group:glob=role,...;...`, off unless set) and the claim that lists them (default `groups`) |
 
 Fixed in `config/config.exs`: quiet period 5 min, max batch 500, record
 timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.

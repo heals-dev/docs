@@ -102,6 +102,12 @@ sign-in").
    for it.
 6. **The intent log records how each answer was signed in**: the token's
    credential id, or the OIDC issuer and subject.
+7. **Proven against a real provider.** Besides the in-test fake provider,
+   the demo runs Keycloak 26.8 in Docker (pinned by digest, loopback only,
+   throwaway realm and credentials) through the device flow, subject and
+   email mapping and group roles. SAML-only organisations are served
+   through an OIDC broker (such as Keycloak brokering SAML), not by SAML in
+   heals.
 
 Consequences: issuing a personal token no longer revokes an approver's other
 credentials (only older tokens); `revoke` revokes tokens and OIDC links. A

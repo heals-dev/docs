@@ -327,69 +327,95 @@ temporary secrets; no process was left running.
 
 ### OIDC sign-in, live
 
-`tools/dev/oidc-demo.sh` (app commit `a1d10b4`, branch `oidc`), run on 12 Dec
-2026 against a real healer in its own database (`heals_oidc_demo`), with the
-approvals API on `https://localhost:7490` and OIDC on for a tiny local
-OpenID provider, `tools/dev/oidc_idp.exs`, on `https://localhost:7492`
-(discovery, an ES256 JWKS, device authorization, token and refresh grants;
-dev P-384 certificate, its CA pinned by the healer and the CLI with
-`HEALS_OIDC_CA`/`--idp-ca`). alice is an approver linked to her identity
-(`mix healer.approvers oidc`); mallory signs in at the provider but is linked
-to nobody. The script plays each person entering the code at the provider.
-Settle window shortened to 3 s.
+`tools/dev/oidc-demo.sh` (app commit `2dbe643`, branch `oidc`), run on 12 Dec
+2026 against **Keycloak 26.8.2 in Docker**
+(`quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c2...`), published on
+`127.0.0.1:7492` only, https with the dev P-384 certificate, a throwaway
+realm imported at start: a public client `heals-cli` with the device grant
+and a group-membership mapper (`groups` claim), users alice, bob (group
+`oncall`) and mallory with random passwords made for the run, a random
+bootstrap admin. Keycloak signed with RS256. The healer runs in its own
+database (`heals_oidc_demo`), approvals API on `https://localhost:7490`,
+OIDC on for the realm with Keycloak's CA pinned, `map_by` subject then
+verified email (`example.com`), and `HEALS_OIDC_GROUP_ROLES=oncall:oidc_demo=approve`.
+Approvers: alice (`oidc_demo=approve`, linked to her Keycloak subject) and
+`bob@example.com` (stored role `*=deny` only); mallory is no approver. The
+script signs each person in at Keycloak's device page and grants consent as
+a browser would. Settle window shortened to 3 s.
 
 ```
-== approvers (mix healer.approvers): alice, linked to her OIDC identity
+starting Keycloak (quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43) on 127.0.0.1:7492
+provider up: https://localhost:7492/realms/heals
+
+== approvers (mix healer.approvers)
 Saved: alice (oidc_demo=approve).
-Linked: alice signs in as alice at https://localhost:7492.
-alice  "Alice"  enabled  roles: oidc_demo=approve  relays:   active tokens: 0  oidc: https://localhost:7492|alice
+Linked: alice signs in as 6f1c9a52-0d0e-4a1b-9c55-a11ce0000001 at https://localhost:7492/realms/heals.
+Saved: bob@example.com (*=deny).
+alice  "Alice"  enabled  roles: oidc_demo=approve  relays:   active tokens: 0  oidc: https://localhost:7492/realms/heals|6f1c9a52-0d0e-4a1b-9c55-a11ce0000001
+bob@example.com  "Bob"  enabled  roles: *=deny  relays:   active tokens: 0
 
-alice$ heals login --issuer https://localhost:7492 --client-id heals-cli --idp-ca $certs/ca.crt
-  To sign in, open https://localhost:7492/activate?user_code=RXFP-FCRD
-  and enter the code: RXFP-FCRD
+alice$ heals login --issuer https://localhost:7492/realms/heals --client-id heals-cli --idp-ca $certs/ca.crt
+  To sign in, open https://localhost:7492/realms/heals/device?user_code=ODZE-WKTG
+  and enter the code: ODZE-WKTG
   Waiting...
-  (in the browser, alice signs in at the provider and enters RXFP-FCRD)
-  provider: Signed in as alice. You can close this page.
-  Signed in to https://localhost:7492 as alice@example.com. Session saved in .../sessions/alice.json (mode 0600).
+  (in a browser, alice opens the page, signs in at the provider and grants access)
+  provider: Device Login Successful
+  Signed in to https://localhost:7492/realms/heals as alice@example.com. Session saved in .../sessions/alice.json (mode 0600).
 
-mallory$ heals login --issuer https://localhost:7492 --client-id heals-cli --idp-ca $certs/ca.crt
-  ...
-  Signed in to https://localhost:7492 as mallory@example.com. Session saved in .../sessions/mallory.json (mode 0600).
+bob$ heals login ...           (the same: Device Login Successful, bob@example.com)
+mallory$ heals login ...       (the same: Device Login Successful, mallory@example.com)
 
 session files:
   -rw-------@  alice.json
+  -rw-------@  bob.json
   -rw-------@  mallory.json
-21:56:54  probe linked: oidc_demo, remedy failover_db (L3, reversible)
-21:56:54  == the primary database fails: a level 3 reversible treatment waits for one approver
-21:56:54  treatment 74f1fae2-213d-4c04-b53d-8e5ce3d7ad4c: awaiting_approval (The primary database is down: fail over to the replica. (needs_approval))
-21:56:54  mallory signed in at the provider too, but no approver is linked to her identity
+22:11:29  probe linked: oidc_demo, remedy failover_db (L3, reversible)
+22:11:29  == the primary database fails: a level 3 reversible treatment waits for one approver
+22:11:29  treatment 7a382cb3-d061-4ea0-9252-92b3707bec93: awaiting_approval (The primary database is down: fail over to the replica. (needs_approval))
+22:11:29  mallory signed in at the provider too, but she is no approver
 
 mallory$ heals whoami
   refused (401): the token was not accepted (wrong, revoked or expired; or your OIDC identity is not linked to an approver)
 
+22:11:30  alice: linked by her subject at the provider
+
 alice$ heals whoami
   alice (Alice)
     roles: oidc_demo=approve
-    signed in: oidc alice at https://localhost:7492
+    signed in: oidc 6f1c9a52-0d0e-4a1b-9c55-a11ce0000001 at https://localhost:7492/realms/heals
     kill switch: off
 
-alice$ heals approvals
-  a3e3e4f2-ca78-4ebf-94ed-1c36794a6b8d  oidc_demo  level 3 reversible  failover_db  approvals 0/1  expires 2026-12-11T22:26:54.797069Z
+22:11:30  bob: mapped by his verified email; stored role *=deny, the group oncall adds oidc_demo=approve
 
-alice$ heals approve a3e3e4f2-ca78-4ebf-94ed-1c36794a6b8d --reason "replica is healthy, failing over"
+bob$ heals whoami
+  bob@example.com (Bob)
+    roles: *=deny oidc_demo=approve
+    signed in: oidc 6f1c9a52-0d0e-4a1b-9c55-b0b000000002 at https://localhost:7492/realms/heals
+    kill switch: off
+
+bob$ heals approvals
+  270f699e-2031-4086-bab5-5ff4a387d30f  oidc_demo  level 3 reversible  failover_db  approvals 0/1  expires 2026-12-11T22:41:29.563919Z
+
+bob$ heals approve 270f699e-2031-4086-bab5-5ff4a387d30f --reason "replica is healthy, failing over"
   Approving:
     step 1       failover_db {}  (reversible, level 3, blast radius application)
-    steps hash 469c4dc4258ca4d0150338dd546b628fa4dbabd7f7a2cce6b981d486f813e3f7e453855eafe642ec65dfaad26cd17b52
+    steps hash 3cd2bfc059ea24800c53f8fbcaf5811909961997f7cbc82cf0e0e5d1305cfa2349ff9d6a33d397f96c434a386111a1a4
   Approved: the treatment starts now.
 
-21:56:59  treatment 74f1fae2-213d-4c04-b53d-8e5ce3d7ad4c: kept; database ok
-21:56:59  intent log `approval`: by alice, channel api, auth {"credential":"f577dba6762b5b4efbdc2ef1","issuer":"https://localhost:7492","method":"oidc","subject":"alice","via":"subject"}
-21:56:59  intent log verifies: :ok
+22:11:35  treatment 7a382cb3-d061-4ea0-9252-92b3707bec93: kept; database ok
+22:11:35  intent log `approval`: by bob@example.com, channel api, auth {"credential":"email:bob@example.com","issuer":"https://localhost:7492/realms/heals","method":"oidc","subject":"6f1c9a52-0d0e-4a1b-9c55-b0b000000002","via":"email"}
+22:11:35  intent log verifies: :ok
+
+healer log: 01:11:30.115 [info] approvals: OIDC token refused: :unknown_subject
 ```
 
-No token appeared in any output. The script stopped the provider, the
-healer and the pending `heals login` processes it started and removed the
-session files; no process was left running.
+No token appeared in any output. The script removed the Keycloak container
+(it has no volumes), stopped the healer and every `heals login` it started,
+and deleted the realm file, passwords and sessions; no process or container
+was left. The same script with `HEALS_DEMO_IDP=dev` (the tiny provider
+`tools/dev/oidc_idp.exs`, ES256, no Docker) gave the same outcome the same
+day: mallory refused, alice by subject, bob by email approving with the
+`oncall` role.
 
 ### The Go SDK, live
 
