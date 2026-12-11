@@ -109,4 +109,4 @@ periodic signed checkpoints; exportable for offline verification.
 - Hardened CI: pinned actions by SHA, least-privilege tokens, protected release branch, two-person release
 - Signed commits/tags for releases
 - `SECURITY.md`, coordinated disclosure, published advisories
-- We eat our own cooking: the healer heals its own deployment
+- We eat our own cooking: the healer's own deployment becomes a patient, healed from the outside (planned; see the roadmap)

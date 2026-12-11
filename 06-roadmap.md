@@ -79,6 +79,18 @@ a poison message in payments is quarantined through the Python SDK.
 
 ## Later
 
+- **The healer as a patient of heals.** Today the healer restarts its own
+  crashed processes (OTP supervision), marks a treatment cut short by a restart
+  as `interrupted` and freezes that patient, and probes buffer and reconnect
+  while it is down. It does not treat its own failures. Planned:
+  - A probe in the healer, so its own symptoms (crash loops, a stuck intent
+    log, a database it can't reach, probe links dropping) become incidents.
+  - Healing from the outside, never by the failing healer acting on itself:
+    heal-k8s watches the healer's Deployment, and a second healer, or a minimal
+    watchdog mode with a small fixed runbook (restart, roll back a bad release),
+    treats it.
+  - A failure budget: after N failed heals of itself in a row it stops acting
+    and pages a human.
 - Linux host agent; deploy-tool, IaC, secrets and supply-chain packs; cross-service correlation
 - Pack format (manifest, signature, versioning) before the first pack ships (ADR-0007)
 - **Performance, load and stress testing**, and from it the system requirements for releases. Not next, and not started.
