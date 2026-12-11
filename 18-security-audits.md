@@ -578,4 +578,4 @@ characters.
 
 **app**
 
-- `2ee1c17` Triage: cap stored signal data by entries, values and size
+- `2ee1c17` Triage: bound each signal's stored data by entries, values and bytes
