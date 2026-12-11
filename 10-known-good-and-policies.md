@@ -152,7 +152,10 @@ Two kinds, kept strictly separate:
 The evaluator is **deterministic, not an LLM**. Agents can *explain* a verdict
 or suggest a contract, but they never compute it.
 
-Proposed shape (see [ADR-0006](adr/0006-policy-engine.md)):
+Built so far (Dec 2026): contracts as data per patient glob, the native
+engine (counts, vital aggregations, error rates, absence) and an adapter
+behaviour for OPA; see [21-health-contracts.md](21-health-contracts.md).
+The original proposed shape (see [ADR-0006](adr/0006-policy-engine.md)):
 
 ```
 Healer.Contract           per-patient Health Contract (Elixir DSL, Spark-based)
