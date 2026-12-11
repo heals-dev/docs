@@ -24,7 +24,7 @@ still working in one local folder.
    | `app` | The code: `libs/` (heal_core, heal_probe, heal_protocol), `apps/healer`, `patients/`, `protocol/`, `probes/`, `tools/`, CI |
    | `docs` | Design docs, ADRs, the atlas |
    | `homepage` | The website: landing page and docs page |
-   | `sdk-go`, `sdk-python`, `sdk-rust`, ... | Later, one per SDK (ADR-0008) |
+   | `sdk-go`, `sdk-py`, `sdk-rs` | One per SDK, self-contained (ADR-0011) |
 
 3. **Locally, one workspace folder** holds the repos side by side; it is not
    itself a repository:
@@ -34,7 +34,9 @@ still working in one local folder.
    ├── app/          heals-dev/app
    ├── docs/         heals-dev/docs
    ├── homepage/     heals-dev/homepage
-   └── sdk-go/ ...   later
+   ├── sdk-go/
+   ├── sdk-py/
+   └── sdk-rs/
    ```
 
 4. History was kept when splitting: `docs` and `homepage` were extracted with
