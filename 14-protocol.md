@@ -157,7 +157,7 @@ A 1.1 healer leaves `protocol_version` empty: the probe then sends
 | `vm` | none | OTP release, uptime, process/port/atom counts and limits, memory |
 | `top_processes` | `by`: `memory`, `message_queue_len` or `reductions`; `limit` 1-50 | the top processes |
 | `process_info` | `name`: a registered name | counters for that process |
-| `supervision_tree` | `supervisor`: a registered name; `depth` 1-4 | its children, nested |
+| `supervision_tree` | `supervisor`: a registered name; `depth` 1-4 | its children, nested: at most 100 a supervisor and 1000 in all, ids cut to 200 characters, `"truncated": true` when some were left out |
 
 Never returned: process state, messages or the process dictionary. Names are
 matched against existing atoms only. At most 4 queries run at once, each with

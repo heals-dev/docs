@@ -36,7 +36,7 @@ healer (`Healer.Healing.decide/1`):
 | **Nobody answered** | A request past its expiry is `expired` and its treatment never runs. **Nothing ever applies because nobody answered.** A still-degraded patient gets a fresh proposal with fresh evidence, after the cooldown, within budgets |
 | **Gate again** | The approval that completes a request re-runs the gate's checks (busy, frozen, budgets, verdict, the probe still offering the steps). If they refuse, nothing is recorded and the request stays pending |
 | **Audited first** | Every request, answer and state change is an intent log entry written before it takes effect: `approval_requested`, `approval` (one yes: who, channel, steps hash, reason), `approved` (all approvers), `approval_denied`, `approval_expired`, `approval_void` |
-| **Bounded** | 20 pending requests per patient, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen |
+| **Bounded** | 20 pending requests per patient and executor, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen. Per executor, so a patient's own app can't fill the room that the operator probe's treatments of it need |
 
 States: `pending` → `approved` | `denied` | `expired` | `void`. The
 treatment's own state follows: `approved` (then it runs), or `denied`,
@@ -191,7 +191,10 @@ never makes anyone an approver.
 subject, via: "subject" | "email", credential}`; webhook answers say
 `webhook_signature`, IEx `shell`. `GET /v1/whoami` and `heals whoami` show it
 too. Rate limits are per credential: every token for the same OIDC identity
-shares one bucket. A refused OIDC token counts as a failed attempt for the
+shares one bucket. An OIDC sign-in lasts as long as its token: the earlier
+of `exp` and `iat` + `max_age_s`, plus the skew. The healer checks it before
+the body is read and again after, so a request whose body arrives late can't
+use a token, or the group roles it carried, past that time. A refused OIDC token counts as a failed attempt for the
 address, like a wrong personal token, and the reason is logged (never the
 token).
 
@@ -321,8 +324,17 @@ A separate listener (`config :healer, :approvals_api`, default
   Without TLS it only starts on loopback.
 - **Limits**: a token bucket per remote address (10/s, burst 30) before
   anything is read, one per token (5/s, burst 20) and per webhook; wrong
-  tokens are counted per address and past 10 a minute get `429`. Bodies at
-  most 16 KiB of JSON.
+  tokens are counted per address and past 10 a minute get `429`. When an
+  address's bucket is empty, a request with a credential still gets a
+  chance: a personal token, or an OIDC token whose issuer is configured and
+  whose subject names an approver, spends that credential's own bucket and
+  is then verified in full; a callback for a configured webhook is let in
+  only if its signature holds. So clients without a credential behind the
+  same proxy or NAT can't lock approvers out. Bodies at most 16 KiB of JSON,
+  and the body must arrive within `request_timeout_ms` (30 s) or the request
+  gets `408`. At most 32 connections from one address (an IPv6 /64), at most
+  100 requests a connection; an answer sent before the body was read closes
+  the connection.
 - **Refusals** are a status and a code: `401 unauthorized`, `403 forbidden |
   self_approval | needs_direct_approver | not_relayed | unknown_approver`,
   `404 not_found`, `409 stale_steps | already_decided | void | not_pending:* |

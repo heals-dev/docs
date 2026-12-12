@@ -181,7 +181,13 @@ Without histograms it is the nearest-rank percentile of the values.
   Each rule is evaluated over every sender's readings, the patient's own,
   each runbook's senders, and each of the last 8 senders that reported for
   the patient on its own, so one sender's healthy readings can't hide
-  another's breach.
+  another's breach. Over the patient's own readings and over one sender's
+  alone, a rule breached only because its window is empty (`absent:`, a
+  count that 0 breaches, `missing: degraded`) doesn't count: that sender may
+  never report the vital, while another's readings are there. The sender
+  sets share the patient's deadline (`patient_timeout_ms`, 15 s), each its
+  part of it, so a set slow to evaluate is `unknown` on its own and the
+  others' breaches still count.
 - **Runbooks for a breach** name the rule:
 
   ```elixir

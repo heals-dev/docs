@@ -80,10 +80,11 @@ that treatment ends), the Scribe writes one report per incident
   and last seen, closed;
 - signals: total, by kind, by sender (the 20 biggest);
 - each treatment (at most 20): runbook or operator, decision and why, level,
-  steps with reversibility and outcome, approvals (who, when, intent seq),
-  the verification verdict, the outcome (`kept`, `rolled_back`, `frozen`,
+  steps with reversibility and outcome, approvals (who, when, intent seq)
+  and the verification verdict (both read from their own intent entries,
+  however many others the treatment has), the outcome (`kept`, `rolled_back`, `frozen`,
   `denied`, `not_run`), the advice it carried, and its intent log entries
-  (seq, event, hash; at most 50);
+  (seq, event, hash; at most 50, and the Markdown says when there were more);
 - the report's outcome: `frozen` if any treatment froze the patient, else the
   latest treatment that ran, else `denied`/`not_run`, else `untreated`;
 - up to three similar past incidents.
@@ -93,7 +94,9 @@ log's). One column is the exception: `summary`, empty, kept for an
 agent-written summary, may be set once (`Healer.Learning.summarize/2`).
 
 On start, the server writes reports for incidents closed in the last 7 days
-without one (at most 100): incidents closed while the healer was down.
+without one: incidents closed while the healer was down. Every treated one
+comes first, in batches of 100, then at most 100 untreated ones, so a flood
+of untreated incidents can't keep a treated one from its report.
 
 `Healer.Learning.report(incident_id)` renders a report as Markdown: a header,
 a timeline, signal tables, one section per treatment with its steps table
@@ -271,8 +274,9 @@ become a way in.
 6. **Everything is bounded.** One candidate per trigger, steps and scope, 20
    pending per patient, 20 evidence ids; one report per incident with capped
    lists; at most 1000 database runbooks loaded; similar-incident queries
-   limited by window, rows, scan and timeout; the startup sweep writes at most
-   100 reports.
+   limited by window, rows, scan and timeout; the startup sweep writes the
+   treated incidents' reports in batches of 100 and at most 100 untreated
+   ones.
 7. **Audited.** `candidate_recorded`, `runbook_promoted`,
    `candidate_rejected`, `runbook_retired`, `runbook_graduated` and
    `runbook_demoted` are intent log entries in the HMAC chain.

@@ -25,7 +25,13 @@ doesn't count as a rollback.
    before any rollback that destroys state (restart, redeploy, wipe).
 6. **Rollback can fail too.** A failed rollback moves the patient to `frozen`:
    no more automated actions, page a human, keep everything as it is for inspection.
-7. **Rehearse.** The evals suite runs rollback drills continuously. Every
+7. **Containment stays.** A treatment that contains a workload
+   (`isolate_workload`, the healer's `containment_remedies`) is not rolled
+   back when the patient looks unhealthy after the settle window: a
+   compromised workload could otherwise crash a pod and have its own
+   isolation lifted. It is kept as `contained`, with the verdict, and a
+   person lifts it.
+8. **Rehearse.** The evals suite runs rollback drills continuously. Every
    remedy's rollback path is exercised in CI and in scheduled game days.
 
 ## Treatment state machine
