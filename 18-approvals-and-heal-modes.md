@@ -356,7 +356,9 @@ A separate listener (`config :healer, :approvals_api`, default
   own bucket and is verified in full. So clients without a credential behind the
   same proxy or NAT can't lock approvers out. An OIDC token past the
   address's limit is checked only while failed checks have room: per
-  approver identity that signed in since the start, else per address
+  approver identity that signed in since the start or that an active OIDC
+  link names by subject (held in memory with the active token ids), else
+  per address
   (`failed_proofs_per_second`, `failed_proofs_burst`) and for all addresses
   (`failed_proofs_total_*`); a token already proved isn't checked again.
   The issuers' keys are read at start. The API's buckets have a table of
