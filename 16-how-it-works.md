@@ -244,7 +244,7 @@ returns the replies and whether to keep the stream open.
 The session id is the probe's nonce in hex, a dot, then 16 random bytes of the
 healer's in hex. A probe drops a Welcome whose id doesn't start with its own
 nonce, and every signed step names its session, so a step is good on one
-connection only. Every link bounds what it takes: 4 MiB per received message,
+connection only. Every link bounds what it takes: 64 KiB per message from the healer,
 64 KiB per signal, 1 MiB per batch, 10 s to connect and 10 s for the Welcome;
 the healer also limits each session to 200 signals a second (burst 1000).
 

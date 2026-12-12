@@ -28,7 +28,8 @@ nothing. Only then is the code pushed.
 | 14 | 11 Dec 2026 | app `7622799`, sdk-go `dbcb71a`, sdk-py `2ca26cd`, sdk-rs `9524d32` | 3 findings; all fixed. No SDK findings |
 | 15 | 11 Dec 2026 | app `16fde4a`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | **0 findings** |
 | 16 | 12 Dec 2026 | app `0cca9af` (with approvals, OIDC, health contracts, NetworkPolicy, the playground), SDKs unchanged | 10 findings; all fixed. No SDK findings |
-| 17 | 12 Dec 2026 | after the run 16 fixes | in progress |
+| 17 | 12 Dec 2026 | app `9497598`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | 66 findings (1 high), 6 primitives; all fixed |
+| 18 | 12 Dec 2026 | after the run 17 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -435,6 +436,28 @@ step is refused (it fails closed).
 | ingest | low | The shared rate-bucket table was wiped when full | Two tables (authenticated and not); full tables drop refilled, then least-recently-used buckets, never everything |
 | CLI | low | The OIDC session file was briefly readable by others | Written in an owner-only folder, exclusively, then renamed; a session file readable by others is refused |
 
+## Run 17: a deeper pass
+
+**What was audited.** The same code as run 16 with its fixes, read more deeply:
+31 app units and the three SDKs. The reviewers raised 72 candidates; the
+second check confirmed 52 in app (1 high), 5 in Go, 7 in Python and 2 in Rust,
+found 6 primitives and refuted 3. Several open questions were answered from
+code already in place (the Rust SDK refuses plaintext to a non-loopback
+healer; the healer replaces NUL and marks unanswered steps unknown).
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Probe link (high) | A Hello's protocol version was split and parsed before any size check; raw messages stayed pinned by kept strings; idle connections never timed out | Every Hello field is bounded before parsing; kept strings are copied; idle and per-certificate connection limits; stream opens and messages are rate limited before decoding |
+| Storage | Signals had no retention; denied proposals grew the intent log without limit | `Healer.Retention` prunes signals (30 days, 100,000 per patient by default) and never touches incidents, treatments, reports or the intent log; proposals are capped per patient |
+| Intent log | A negative-zero reading broke verification; a failed append could leave a treatment stuck | Numbers are made canonical before hashing (old chains still verify); a proposal stays void until its entry is written; verification reads in pages |
+| Healing | One patient could keep the healing process busy; the runtime kill switch lived only in memory; budgets counted from the proposal | Incident work runs in bounded tasks; the kill switch applies at once, is persisted and restored at boot; budgets count from approval |
+| Contracts and triage | Breaches shared one principal and cap; one slow patient stalled the watch; a 64-bit fingerprint collision could join another sender's incident | Per-patient caps; the watch rotates, runs patients in parallel with timeouts and a round deadline; a signal never joins an incident of a different problem |
+| Approvals and CLI | A revoked approver's earlier approval still counted; no per-sender queue cap; the CLI sent an approval before showing the steps and skipped the name check for IP URLs | Approvals count only while the approver is valid; per-sender caps; `heals approve` shows the steps and hash first; IP certificates are checked; responses are streamed and capped |
+| Config | Unknown kill-switch or autonomy values failed open; a bad ingest-token entry printed the token | Both stop the healer at startup; entries are reported by position |
+| Probes and SDKs | Leaked channels and response processes; a crashing helper reset the executor; raw error text reached the healer; results lost when a session ended; unbounded queues and resends | Channels and streams are closed; remedies run monitored; only error types are sent; an undelivered result is logged and rolled back locally; healer messages capped at 64 KiB; at most 5 resends; NUL replaced; data nesting capped |
+| heal-k8s | Isolation could report success while other policies still allowed traffic; remedies acted by name only; terminating pods counted towards a quorum | Isolation refuses when other policies allow traffic; remedies recheck UID and patient label; rollback needs a recent rollout; terminating pods are ignored |
+| Dev tools | Dev Erlang nodes listened on all interfaces with a published cookie; the playground built SQL from probe data | Loopback only with a random cookie per run; psql variables; a dev-script check runs in CI |
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -445,6 +468,7 @@ step is refused (it fails closed).
 | 10 to 14 | 16 (1 high) |
 | 15 | 0 |
 | 16 | 10 (Phase 2 round) |
+| 17 | 66 (1 high), 6 primitives |
 
 ## Facts for the operator
 
@@ -703,3 +727,61 @@ characters.
 - `bcefb3f` heals CLI: clean every string from the healer before printing
 - `cd84502` heals CLI: the session file is never readable by others
 - `9497598` Credo
+
+### Run 17
+
+**app**
+
+- `6144421503` healer: bound a Hello before its version is parsed; copy what a session keeps
+- `75da129b5f` heal_probe: a dropped connection leaves no channel or stream process behind
+- `0d84bb2666` heal_probe: remedies run unlinked; only error types reach the healer
+- `6d9e99f784` heal_probe: an event that makes a telemetry rule raise no longer turns it off
+- `ad8ce77664` heal_protocol: serves?/1 bounds a peer's version before parsing it
+- `66a1d4b52c` heal_protocol: the private signing key is never in a file others can open
+- `ec47908d14` healer probe link: rate stream opens, pace before decode, idle connections close
+- `43555f9722` probelink: a signal with invalid UTF-8 no longer wedges the link
+- `adb3b157f1` heal-k8s: a remedy's error detail is never cut mid-character
+- `61721774ed` heal-k8s: remedies act only on the object validated; rollback only after a rollout
+- `c64cd5eda1` heal_core: Signal.digest/1, the whole SHA-256 the fingerprint is cut from
+- `b37ca0be9d` healer triage: no cross-problem merges, copied keys, per-patient contract cap, log budget
+- `a399891331` heal-k8s: an isolation's allow rules refuse IPv4-mapped CIDRs
+- `e36b5bb9b9` healer ingest: bound the requests one sender has in decode at once
+- `0b0884996f` healer: prune stored signals by age and per patient
+- `66c0090fa0` heal-k8s: isolate_workload refuses when other policies keep the target open
+- `9f9bd745f6` heal-k8s: pods being deleted never count towards a Deployment's quorum
+- `ec5c58aadd` healer intent log: hash numbers as jsonb returns them; verify in pages
+- `5d5217aa25` dev scripts: distributed Erlang on loopback only, with a cookie per run
+- `1f8fee0373` dev: healer.sh no longer lets plaintext probes act or ingest go tokenless by default
+- `69e47c643a` playground.sh: SQL takes values as psql variables, never pasted in
+- `0f5ce30f5f` polyglot-shop checkout: listen on LISTEN_ADDR, loopback by default
+- `44c039a49f` healer healing: consider incidents off the process, log before acting, keep the kill switch
+- `ff9894a7df` healer approvals: unproven guesses spend their own bucket, not the approver's
+- `56192e31d3` probelink: the SDKs' bounds: 64 KiB from the healer, 5 sends a batch, clean data
+- `cf8a40555f` heal-k8s: a flood of bad signatures is refused without verifying
+- `ef747facb1` healer approvals: count only approvers who still may; cap pending per sender; text reasons
+- `e306ebfb99` heal_probe: the SDKs' bounds on the link and the executor
+- `7f38db9016` healer webhooks: per-webhook delivery slots and queue share; retries go last
+- `a2e96e2487` healer OIDC: map by email only for an ASCII address, folding ASCII case only
+- `364503d4e5` healer contract watch: rotate patients, isolate each, bound the round
+- `050d972f1e` healer learning: reports wait for waiting treatments and say what they cut; conditional state changes
+- `034fd13599` healer runtime config: refuse unknown kill switch and autonomy values; never echo ingest tokens
+- `f9aa018165` heals CLI: approve shows the steps and asks before it sends anything
+- `db97b07f3f` heals CLI: check the certificate's IP names for an IP URL; cap the answer as it streams
+- `71e690cc04` heals CLI: cover the terminal question, the IP check's other verdicts and whole answers
+- `1928aa3dc7` healer probe link: at most max_connections_per_peer TLS connections per certificate
+- `7dbde51166` healer healing: an operator proposal whose query exits is not_recorded, not a crash
+- `53cb005d4e` healer tests: restart the healing process without spending the supervisor's restart intensity
+- `54e6dcea92` heals CLI tests: no always-true conditional in the confirm stub
+- `e4fb9310a6` README: plaintext and tokenless dev flags, signal retention; CI runs the dev-script checks
+
+**sdk-go**
+
+- `cf2c85bd39` Run-17 audit fixes: undelivered results, bounded receive, fair flush, poison batches
+
+**sdk-py**
+
+- `012a24514b` Undelivered results roll back; replies, flushes, batches and signal data are bounded
+
+**sdk-rs**
+
+- `acc5f45e35` Undelivered results roll back here; bounded resends, receive size and refusal logs
