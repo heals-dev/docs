@@ -29,7 +29,8 @@ nothing. Only then is the code pushed.
 | 15 | 11 Dec 2026 | app `16fde4a`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | **0 findings** |
 | 16 | 12 Dec 2026 | app `0cca9af` (with approvals, OIDC, health contracts, NetworkPolicy, the playground), SDKs unchanged | 10 findings; all fixed. No SDK findings |
 | 17 | 12 Dec 2026 | app `9497598`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | 66 findings (1 high), 6 primitives; all fixed |
-| 18 | 12 Dec 2026 | after the run 17 fixes | in progress |
+| 18 | 12 Dec 2026 | app `e4fb931`, sdk-go `cf2c85b`, sdk-py `012a245`, sdk-rs `acc5f45` | 58 findings (no high), 5 primitives; all fixed or narrowed |
+| 19 | 12 Dec 2026 | after the run 18 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -458,6 +459,32 @@ healer; the healer replaces NUL and marks unanswered steps unknown).
 | heal-k8s | Isolation could report success while other policies still allowed traffic; remedies acted by name only; terminating pods counted towards a quorum | Isolation refuses when other policies allow traffic; remedies recheck UID and patient label; rollback needs a recent rollout; terminating pods are ignored |
 | Dev tools | Dev Erlang nodes listened on all interfaces with a published cookie; the playground built SQL from probe data | Loopback only with a random cookie per run; psql variables; a dev-script check runs in CI |
 
+## Run 18: after the run 17 fixes
+
+**What was audited.** The same scope with the run 17 fixes in place. The
+reviewers confirmed 40 findings in app, 9 in Go, 2 in Python and 7 in Rust,
+with 5 primitives and no high. Most were limits that held per connection or
+per sender, where one patient or one probe could still use up a share meant
+for many.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Approvals | An approver revoked while a request was in flight still counted; a shared address bucket could lock out valid tokens; contract-breach requests skipped the per-sender cap | The approver is re-read once the body arrives; a valid credential passes an emptied address bucket; each request is charged to the sender the runbook acts on |
+| Kill switch | A treatment's log entry could turn the switch off again at boot | Only the healer's own entries restore it, and an unreadable one keeps it on |
+| Listeners | Ingest, the approvals API and the probe link had no total connection limit; a probe that stopped reading held sends | Connection limits and read timeouts; sends give up after 10 s; small reply buffers; a certificate's connections count only after a completed handshake |
+| Fairness | Budgets, freezes, signal rates and retention were shared by every patient or sender of a probe | Each is counted per patient and executor or per sender; signals over a rate are asked to be resent |
+| Contracts | A count with no readings looked healthy | Missing readings count as missing; each recent sender is also evaluated on its own |
+| Runbooks | A runbook could not see the namespace of the symptom | `namespace:` matching and `{{namespace}}`; a runbook never acts on another namespace |
+| Ingest | Token principals were named by position; bad field types gave a 500 with a stack trace | Principals are `ingest:<id>` or a token hash; bad fields get 400 |
+| Remedies | `restart_child` could restart the probe's own tree or leave a child stopped; an overrun step reported rolled back | The probe's tree, other applications and temporary children are refused, and the restart always completes; an overrun step gets no answer, so the healer freezes the patient |
+| heal-k8s | One namespace could silence warnings for others; isolation ignored the running pods' labels | Per-patient budgets; isolation checks running pods; `heals.dev/no-rollback` |
+| SDKs | A failed result send lost the rest; a silent healer kept the session open; replays and refused steps did not count against limits | Unsent results go back to the queue; a session silent for three heartbeats ends; replays and refusals count; signals are kept encoded; rollback runs newest first |
+| Dev and playground | Distributed Erlang with a published cookie; a fixed dev database password | No cookie on the command line, orders runs without distribution; a random dev password in `tools/dev/keys` |
+
+Narrowed, not closed: the incident identity still leaves out the namespace (it
+is part of the protocol fingerprint); the webhook queue cap is per patient;
+there is no per-address connection limit on the HTTP listeners.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -469,6 +496,7 @@ healer; the healer replaces NUL and marks unanswered steps unknown).
 | 15 | 0 |
 | 16 | 10 (Phase 2 round) |
 | 17 | 66 (1 high), 6 primitives |
+| 18 | 58, 5 primitives |
 
 ## Facts for the operator
 
@@ -785,3 +813,100 @@ characters.
 **sdk-rs**
 
 - `acc5f45e35` Undelivered results roll back here; bounded resends, receive size and refusal logs
+
+### Run 18
+
+**app**
+
+- `936dcb1420` heal-k8s: give each namespace its own share of the drop warnings, and let them expire
+- `6b8b7ad604` heal-k8s: give each patient its own signal budget
+- `8c81cb338b` healer approvals: re-read the approver at the decision and after the kill-switch body
+- `790187083b` probelink: bound the buffer and pending batches by bytes; heal-k8s cuts long data strings
+- `e5bf66011f` healer approvals: a valid personal token passes an address bucket drained by others
+- `0497d15a32` healer: a treatment stopped by the kill switch no longer turns it off at boot
+- `47e4f4393e` heal-k8s: isolation checks a deployment's running pods and never opens a closed direction
+- `25e2854498` heal-k8s: leave a step with an unknown outcome unanswered
+- `6edfa42409` healer: bound the HTTP ingest and approvals API listeners' connections
+- `b6806d94c6` heal-k8s: let a deployment or revision opt out of rollback_rollout
+- `a71bb6f49e` healer probe link: a send gives up on a probe that doesn't read; the connection cap holds in total
+- `c089edb77a` heal_probe: restart_child only touches the patient's own supervisors, and always restarts
+- `7a0ac9c6de` healer contracts: agg :count and :increase no longer read an empty window as healthy
+- `b4f913b430` heal_probe: an executor restart restarts the link, so its session ends with the nonce store
+- `2e2bf2e41f` healer ingest: an OTLP or Alertmanager field of the wrong type is a 400, not a 500
+- `d5b4ceb7af` healer: no query logs outside dev; production logs from :info
+- `df7f396eb6` heal_probe: leave a step that overran its deadline unanswered
+- `dcf72c3f82` healer ingest: a token's principal is its id or its hash, not its place in the list
+- `0df4622d2f` heals CLI: approve shows the whole request before it asks, executor included
+- `d68f3ff7c3` tools/dev: dev nodes read their cookie from ~/.erlang.cookie, never a flag
+- `a0d6db2b2c` tools/dev: the playground healer's ingest gets a random token for each run
+- `4c975d40c5` heals CLI: an answer that isn't 200 is refused past 4 MB while it arrives
+- `2561f0efc7` playground: log a probe's session fields quoted, and read them back exactly
+- `dc4e19ed66` polyglot-shop: orders runs without distributed Erlang
+- `4ea9e1c867` heal_core: a signal name may not hold the digest's separator 0x1F
+- `bd30d11caa` healer probe link: a sender's message overdraft is shared by its sessions
+- `171810fff6` healer probe link: each patient of a multi-patient probe has its own signal share; rate-limited batches are retried
+- `c08d90efdd` healer approvals: a request is charged to the sender the runbook acts on
+- `4476f644a1` polyglot-shop: loopback by default, bounded reads, and no silent plaintext
+- `ce183cc3c0` README: unanswered steps of unknown outcome, and the Go link's byte bounds
+- `fc573ced1b` healer: treatment budget, proposal cap and freeze are per patient and executor
+- `6e3b89aab6` heal_probe: cover restart_child's failure paths and an overrun rollback
+- `50039bc55f` healer contract watch: each recent reporter's readings are also evaluated alone
+- `34ce447d36` healer: credo cleanups for this round's fixes (aliases, nesting)
+- `3eaeb0be44` healer OIDC: each issuer's keys are fetched in a task of their own, within one deadline
+- `d80cf1dd47` healer webhooks: one patient's share of a webhook's queue; a newer event replaces a waiting one
+- `d98e0e315e` healer learning: reports of untreated incidents within an hourly budget
+- `2fa67518b9` healer retention: a flooding sender evicts its own signals; per-sender bound; old untreated incidents go
+- `705e9e12c7` healer probe link: only connections that proved their key count toward a certificate's share
+- `3c6b2c012d` healer runbooks: a symptom's namespace is matched, templated and never crossed
+- `b584b2eeba` healer: credo cleanups (alias order, nesting)
+- `3c89501040` tools/dev: the dev Postgres gets a random password, not a fixed public one
+- `2b8b2c531d` README: start the dev Postgres through dev_db_up (its password is random now)
+- `54ba4816f3` healer tests: name the ingest token by its id (principals no longer follow list order)
+- `f417c11a5c` README: ingest principals and the token-N upgrade, shared collectors, per-patient signal shares and retry, per-executor freeze, retention per sender
+
+**sdk-go**
+
+- `0fb51c4799` A failed result send hands on the rest of the results taken with it
+- `2579f47c06` A replayed signed step counts towards the limit on signature checks
+- `8f6cd1cfd6` A step refused by Validate counts towards the per-minute limit
+- `efc23d2df3` Log given-up batches after the link's lock is released
+- `6ac16c42e1` A reconnect counts a send only for the oldest pending batch
+- `b1bc5db82e` Backoff starts over after a session that got its Welcome
+- `02f66fbe61` Signal data is cleaned before conversion: bad bytes and non-finite numbers
+- `62c14c6cd2` A session with nothing from the healer for three heartbeats ends
+- `219bdba489` Buffered signals and pending batches are kept encoded
+- `aad4c0a22b` Undelivered steps a session ends with are rolled back newest first
+- `dd90eebb78` A result sent but never confirmed is logged when its session ends
+- `b413aa9650` A session's end refuses waiting steps before undelivered ones roll back
+- `b635a43ee0` Buffer the batching test's signals before the link connects
+
+**sdk-py**
+
+- `0ffd7c84ad` Signal data: NaN and infinities go out as their JSON strings
+- `c65a48d0f4` A rollback that never started keeps its undo, whatever stopped it
+- `4006820fa4` A reconnect counts a send only for the oldest pending batch
+- `3fb1ad13f0` A given-up batch is logged after the link's lock is released
+- `f7169a5326` A healer silent for three heartbeat intervals ends the session
+- `31d49dcaad` A result sent but never confirmed is logged when its session ends
+- `c778da84c4` Buffered signals and pending batches are kept encoded
+- `ef36a54a87` Undelivered steps a session leaves behind are rolled back newest first
+- `fb30dfe840` Refusals after a valid signature count towards the verify limit
+- `30deb513bc` Steps refused by validation count towards the rate limit
+- `1a4908669d` A sync remedy that overran keeps its undo if it still completes
+
+**sdk-rs**
+
+- `f773f37014` Read the kill switch after the lock wait before a local rollback
+- `f0d9882380` Call remedy closures inside the guarded task
+- `1e6a3e6f69` Count verified replays towards the unverified-refusal gate
+- `71fe9dfa7e` Count steps refused by validate against the rate limit
+- `1fc217bee6` Keep the undo of an apply that completes after its deadline
+- `0c7a1df095` Roll back a session's undelivered steps newest first
+- `6b8e0fe018` Close the results channel before handing on a result that could not be sent
+- `ab8fc8b33e` Start the reconnect backoff over after a session that got ready
+- `6f34fde5e8` End a session whose healer has gone silent
+- `2f9dc4cd2f` Sort undelivered rollbacks with sort_by_key (clippy)
+- `3dc65986c4` Log results the healer had not confirmed when the session ends
+- `7da7eac5ea` Log given-up batches after the link's lock is released
+- `b03210d8d5` Charge a reconnect's resend only to the oldest pending batch
+- `bc1da8b9fb` Hold buffered signals and pending batches encoded
