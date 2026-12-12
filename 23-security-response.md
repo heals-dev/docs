@@ -1,6 +1,6 @@
 # 23 — Security response and resilience tests
 
-Status: design (12 Dec 2026). Nothing here is built yet unless marked.
+Status: partly built. Built on 13 Dec 2026 (app `5fdd0e0`): the security class with a security freeze, evidence before action, and the `quarantine_pod` and `deny_egress` remedies; heal-k8s opens a session for every configured patient at start. Not yet reviewed by a security audit. The rest is design.
 
 ## Stance: response, not detection
 
