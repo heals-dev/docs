@@ -80,7 +80,14 @@ An approver (`Healer.Approvals.Approvers`) has an id (`alice`,
   approvals given before it don't count, and OIDC tokens issued before it,
   or within `skew_s` (60 s) after it, are refused, also after the approver
   is restored or relinked: an identity provider's clock may run that far
-  ahead of the healer's.
+  ahead of the healer's. A webhook callback counts only if it was signed
+  more than the callback skew after that time, also when it arrives after
+  the approver is restored. An API approval with no credential (recorded
+  by an older healer while the migrations ran) doesn't count; OIDC by email
+  records `"email"`. Revoking an id that doesn't exist is refused
+  (`not_found`). An upgrade repair sets each approver's time, and its
+  credentials', from the newest revoke or disable in the intent log, also
+  for one restored before the upgrade.
 
 ```sh
 mix healer.approvers add alice --by root --name "Alice" --role 'checkout/*=approve' --role '*=deny'
@@ -323,7 +330,7 @@ A separate listener (`config :healer, :approvals_api`, default
 |---|---|
 | `GET /healthz` | Liveness, no token |
 | `GET /v1/whoami` | The approver behind the token, roles, how they signed in (`auth`), kill switch state |
-| `GET /v1/approvals[?patient=]` | Pending requests the approver may see (at most 200) |
+| `GET /v1/approvals[?patient=]` | Pending requests the approver may see: at most 200, each patient's in turn, with `total` and `truncated`; `heals approvals` says when it shows only some |
 | `GET /v1/approvals/<id>` | One request; `404` if the approver has no role for its patient |
 | `POST /v1/approvals/<id>/approve` | `{"steps_hash", "reason"?}`: the hash is required |
 | `POST /v1/approvals/<id>/deny` | `{"reason", "steps_hash"?}`: the reason is required |
@@ -341,12 +348,19 @@ A separate listener (`config :healer, :approvals_api`, default
   empty, a request with a credential still gets a chance, once the
   credential is shown to be real: an OIDC token whose signature verifies
   against keys the healer already holds (none are fetched on this path),
-  charged to its own issuer and subject; a personal token that has signed
-  in since the healer started, or else one found within the address's
-  lookup bucket (`fallback_lookups_per_second` 2, burst 10); a callback for
+  charged to its own issuer and subject; a personal token whose id is in
+  the healer's in-memory set of active token ids (read at start, at most
+  100,000, kept on issue, revoke and disable), so made-up ids drain nothing
+  a real token needs; a callback for
   a configured webhook only if its signature holds. Each then spends its
   own bucket and is verified in full. So clients without a credential behind the
-  same proxy or NAT can't lock approvers out. Bodies at most 16 KiB of JSON,
+  same proxy or NAT can't lock approvers out. An OIDC token past the
+  address's limit is checked only while failed checks have room: per
+  approver identity that signed in since the start, else per address
+  (`failed_proofs_per_second`, `failed_proofs_burst`) and for all addresses
+  (`failed_proofs_total_*`); a token already proved isn't checked again.
+  The issuers' keys are read at start. The API's buckets have a table of
+  their own, so ingest senders' keys can't push them out. Bodies at most 16 KiB of JSON,
   and the body must arrive within `request_timeout_ms` (30 s) or the request
   gets `408`. At most 32 connections from one address (an IPv6 /64), at most
   100 requests a connection; an answer sent before the body was read closes
@@ -443,7 +457,8 @@ callback secret; the fields are well formed; the signature holds (constant
 time); the timestamp is within 5 minutes; the nonce was never used by this
 webhook (kept in the database until it could no longer be fresh, so a restart
 doesn't reopen replays; at most 10,000 per webhook, past that answers wait);
-the approver exists, is enabled and lists this webhook in `relays`; then the
+the approver exists, is enabled and lists this webhook in `relays`, and the
+callback was signed after the approver's last revocation; then the
 usual rules: role for the patient, the patient in the webhook's `patients`,
 not the proposer, not twice, the exact steps, and for two or more approvals
 at least one direct approver.
