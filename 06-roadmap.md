@@ -75,6 +75,30 @@ a poison message in payments is quarantined through the Python SDK.
   once (CLI, webhook, kill switch); no agent can create, widen or extend a grant;
   every heal names its grant in the intent log, and a digest says what was done.
 
+## Release — easy installation
+
+Installing heals should feel like the rest of it: one obvious way to try
+it, and a clear, checked path to production. Modelled on how StackStorm
+lays out its install docs (one page, a recommended quick start, then one
+path per kind of setup, each ending in a check), adapted to a healer that
+must be trusted.
+
+| Path | For | Shape |
+|---|---|---|
+| Try it | A first look on a laptop | One command brings up the polyglot shop on kind with a healer, then breaks something (today: `tools/dev/playground.sh up`) |
+| Single host | A small team, one VM | Docker Compose: the healer and Postgres, certificates made on first start |
+| Packages | VMs without containers | deb and rpm for current Ubuntu LTS, Debian and RHEL 9 clones, with a systemd unit; a signed tarball for everything else |
+| Kubernetes | Clusters | A Helm chart for the healer and heal-k8s, one namespace per patient as in the playground; high availability later |
+| Air-gapped | No internet | One signed bundle: images, releases, checksums, SBOM, signatures, verified offline |
+| Config management | Fleets | An idempotent Ansible role first; others if design partners ask |
+| Probes | Each patient | The BEAM probe from Hex, the SDKs from the Go module proxy, PyPI and crates.io, heal-k8s from the chart |
+
+Every path ends with `heals doctor`: database reachable, certificates and
+their names, the intent log key and chain, kill switch state, probes linked,
+then a smoke heal against patient_zero. The install page also carries system
+requirements, upgrades and uninstall. An install script, if there is one,
+checks the release signature before it runs anything.
+
 ## Phase 3 — Agents diagnose (L3)
 
 - Jido incident cases, Diagnostician and Planner, local-first models, cost tracking
