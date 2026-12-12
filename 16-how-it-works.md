@@ -236,7 +236,7 @@ Alertmanager shared by several patients' apps must set it (or the
 should have its own token, scoped to it. An Alertmanager notification is
 split by each alert's `heals_patient` (`Ingest.Alertmanager.split/2`), so a
 shared Alertmanager needs no `group_by`: each alert is checked (32 levels,
-10,000 values) and decoded on its own, an alert for a patient the token may
+50,000 values) and decoded on its own, an alert for a patient the token may
 not name is refused, and the alerts kept share 50,000 values by patient
 (`Healer.FairShare`). One patient's alert past a bound, of the wrong type, or
 past its fair share is left out alone and logged (past a share within that
