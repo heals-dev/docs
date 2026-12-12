@@ -310,9 +310,11 @@ report for, and resources that name none or repeat it, share one part),
 then between each patient's resources: small resources keep all their
 records, and the largest give up the records past their share, counted as
 rejected in the partial-success answer. An app can't shrink the others'
-share by splitting its data into many resources. Sharing measures at most
-four times the totals; an export past that is refused whole, so a small
-gzip body can't make the healer measure millions of fields. A resource, scope or record holding a string that
+share by splitting its data into many resources. One patient past the
+totals, however far, is levelled to its share the same way, so it can't get
+the others' records refused; past as many patients as the smaller total, the
+rest are measured as one group, so invented names can't grow the healer's
+memory. A resource, scope or record holding a string that
 isn't UTF-8 is left out the same way; the rest of the export is decoded.
 
 **Connections.** Ingest and the approvals API accept connections through
@@ -1184,7 +1186,9 @@ caller gets its first answer only;
 1.25 MiB (`:grpc` `max_message_length`), and one that stops arriving
 halfway is closed after `message_timeout_ms` 5 s (`deadline_exceeded`);
 of one certificate's streams at most `max_incomplete_per_peer` 16 may be
-found inside a message at a check, and one past it is closed; the TLS
+inside a message at once, counted from a message's length prefix, and a
+stream past it is refused (`too_many_incomplete`); new TLS handshakes take a
+token per address and per listener before they start; the TLS
 listeners (probe link and ingest) set OTP's `log_level` to `:error`, so a
 failed handshake writes no line;
 replies queued
