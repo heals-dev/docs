@@ -114,15 +114,19 @@ rule's `when/2` decides whether an event is a symptom; matching events become
 `telemetry` signals with only scalar measurements and metadata.
 
 **Buffering.** `HealProbe.Collector` holds signals in a bounded queue
-(`max_buffer` 1000, `batch_size` 100, `flush_ms` 500). When full it drops the
-oldest and counts it; the count goes out as `SignalBatch.dropped`. A batch the
+(`max_buffer` 1000 signals and `max_buffer_bytes` 4 MiB, `batch_size` 100,
+`flush_ms` 500). When full it drops the oldest and counts it; the count goes out as `SignalBatch.dropped`. A batch the
 link can't take stays in the buffer.
 
 **The link.** `HealProbe.Link` dials out (the app opens no port), sends
 `Hello`, waits for `Welcome`, then sends batches and heartbeats. A separate
 reader process forwards the healer's replies. On any failure it reconnects
 with exponential backoff and jitter (0.5 s to 30 s); a `Refusal` backs off to
-the maximum. With `tls:` it uses mutual TLS with the heals profile.
+the maximum, and the backoff starts again at 0.5 s only after a session that
+lasted 60 s. Before the `Welcome` it takes only a `Welcome` or a `Refusal`;
+anything else ends the connection. Its unacknowledged batches hold at most
+`max_pending_bytes` 8 MiB, the oldest dropped and counted. With `tls:` it
+uses mutual TLS with the heals profile.
 
 **Delivery (protocol 1.2).** If `Welcome.protocol_version` is set, the healer
 acknowledges batches. Then each batch gets a `batch_id` and stays in
@@ -181,7 +185,14 @@ others theirs.
   `internal/link.Manager` opens one `Link` per patient on its first symptom.
   Each link has its own bounded buffer (1000), flush (500 ms), backoff,
   heartbeat and the same 1.2 delivery rules as the BEAM probe
-  (`MaxPending` 64). The operator's certificate names it
+  (`MaxPending` 64).
+- **Watch scope.** The operator lists and watches pods and deployments only
+  in the namespaces `--patients` names (one informer pair per namespace; a
+  `--namespace` narrows it to one of them, and any other value stops it at
+  start), and caches only the fields detection reads. Its watch role is
+  bound with a RoleBinding in each patient namespace, so a tenant in
+  another namespace can't fill its memory.
+- **Identity.** The operator's certificate names it
   (`spiffe://heals.dev/probe/k8s`) and the healer decides which patients it
   may speak for.
 - **Flags.** `--healer`, `--kubeconfig`, `--namespace`, `--tls-cert`,
@@ -220,11 +231,15 @@ JSON shape (camelCase, enum numbers, 64-bit times as strings, ids as hex),
 and hands it to `Ingest.OTLP`. Protobuf requests get the OTLP export
 response, with `partial_success` when signals could not be stored; JSON
 requests get `{"accepted", "rejected", "skipped"}`. A protobuf resource,
-scope or record that nests too deep or holds over 10,000 elements of its own
-is cut out of the bytes before decoding and counted as rejected, and the rest
-of the export is kept: one app's record can't make the healer refuse the
-signals of other patients sharing a collector. Too-deep OTLP JSON is still
-refused whole. A refused or trimmed export is logged with its sender, within
+scope or record that nests too deep, holds over 10,000 elements of its own,
+or holds a field the decoder would refuse (a known field of the wrong wire
+type, a bad field number, a packed run cut short) is cut out of the bytes
+before decoding and counted as rejected, and the rest of the export is kept:
+one app's record can't make the healer refuse the signals of other patients
+sharing a collector. OTLP JSON over a bound is refused whole, so it is taken
+only from a token for one patient (or tokenless loopback ingest); any other
+sender gets `415` and exports protobuf. A resource that names `heals.patient`
+or `service.name` more than once is skipped and counted. A refused or trimmed export is logged with its sender, within
 the sender's log budget.
 
 **Body limits** (`Ingest.Body`): 4 MB on the wire; with
@@ -240,8 +255,8 @@ the heals TLS profile. With `HEALS_INGEST_TOKEN` every request but
 Each token is one sender for triage's caps and runbooks' `senders:`. The
 short form is `ingest:token`. An entry of `tokens:` (`%{token: ..., patients:
 [...], id: "shop-collector"}`) is `ingest:<id>`, or without `id:`
-`ingest:` and the first 12 hex digits of the token's SHA-256; tokens and ids
-are unique. Earlier releases named entries `ingest:token-1`, `ingest:token-2`
+`ingest:` and the first 12 hex digits of the token's SHA-256; token values
+and ids are unique, or the healer doesn't start. Earlier releases named entries `ingest:token-1`, `ingest:token-2`
 and so on by position: a runbook whose `senders:` names one of those needs
 `id: "token-N"` on that entry. A field of the wrong type in an OTLP or
 Alertmanager body gets `400`.
@@ -257,9 +272,12 @@ out of the request, and a part over 255 bytes is kept as its SHA-256, so no
 key holds on to a body or grows with one.
 
 An OTLP protobuf export over the item or element total shares the total
-between its resources: small resources keep all their records, and the
-largest give up the records past their share, counted as rejected in the
-partial-success answer. A resource, scope or record holding a string that
+first between its patients, read on the wire (names the token may not
+report for, and resources that name none or repeat it, share one part),
+then between each patient's resources: small resources keep all their
+records, and the largest give up the records past their share, counted as
+rejected in the partial-success answer. An app can't shrink the others'
+share by splitting its data into many resources. A resource, scope or record holding a string that
 isn't UTF-8 is left out the same way; the rest of the export is decoded.
 
 **Connections.** Ingest and the approvals API accept connections through
@@ -300,8 +318,10 @@ connection only. Every link bounds what it takes: 64 KiB per message from the he
 64 KiB per signal, 1 MiB per batch, 10 s to connect and 10 s for the Welcome;
 the healer also limits each session to 200 signals a second (burst 1000).
 The BEAM probe refuses a healer message at its length prefix when it
-declares more than 64 KiB, and closes a stream whose message stays
-incomplete for more than 5 s. The Go link ends a session past 1200 healer
+declares more than 64 KiB (also one already buffered when it starts
+watching the stream), closes a stream whose message stays incomplete for
+more than 5 s, and closes one that sends more than 8 interim headers,
+trailers or errors. The Go link ends a session past 1200 healer
 messages a minute, and heal-k8s logs at most 10 refusals a minute per
 patient.
 
@@ -349,17 +369,31 @@ mode exists for local development.
 `Healer.Incident.Case` is **one process per open incident**, the only writer
 for its row, so updates never race. It:
 
-- resumes the open incident from Postgres on start (a crash or restart loses
-  nothing), or creates it;
+- resumes the open incident from Postgres on start, or creates it, and arms
+  its quiet timer either way;
 - stores each signal in `signal_events` with
   `on_conflict: :nothing` on `(patient, signal_id)`: a redelivered signal is
   ignored, which is what makes probe resends safe;
 - raises severity only upward and moves `last_seen_at` only forward;
-- closes itself after `quiet_after_ms` (5 min) with no new signals;
+- closes itself after `quiet_after_ms` (5 min) with no new signals; a close
+  the database refuses is tried twice more, then the process ends and the
+  row stays open until its next signal or the next start. Incident
+  processes aren't restarted, so failing ones can't stop the supervisor;
 - emits `[:healer, :incident, :opened | :updated | :closed]` telemetry.
 
 On startup a task closes incidents that went quiet while the healer was down
 (`Incidents.close_stale/1`).
+
+Before any of this, `Triage.normalize/1` rejects a signal whose time isn't a
+date-time or is before 1970, or whose kind or severity isn't one of the
+protocol's (`{:invalid_signal, field}`), so no signal can make an incident's
+insert fail under the open lock; times are stored in UTC. Caps: 100 open
+incidents a patient, 500 a sender, 5000 in all, past which signals go to an
+overflow incident. A sender's 500 are shared fairly between its patients
+(`Healer.FairShare`): at the cap, a patient holding less than the cap
+divided by the number of the sender's patients with open incidents still
+opens one, the largest holders overflow first, and twice the cap bounds the
+sender in all.
 
 Tables (`priv/repo/migrations`): `incidents` (unique on patient +
 fingerprint for open incidents; status, counts, first/last seen) and
@@ -549,8 +583,10 @@ runbook leaves out can't trigger it by feeding the rule. Patient zero's
 `patient_zero/slow_payments` runs `open_circuit` when `charge_latency` is
 breached.
 
-Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`.
-The first match wins.
+Params may use `{{patient}}`, `{{kind}}`, `{{source}}` and `{{subject}}`,
+filled in one pass over the runbook's own text, so a value that contains a
+placeholder is inserted as it is. A filled step with more than 4 KiB of
+params proposes nothing. The first match wins.
 
 **Namespaces.** heal-k8s sends a symptom's namespace in its data, and the
 incident's identity leaves it out. A runbook sees the namespace of the
@@ -769,7 +805,7 @@ steps.
 
 | Remedy | Level | Reversibility | What it does |
 |---|---|---|---|
-| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. |
+| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. Refused on a paused deployment, one its controller hasn't synced, or one whose template isn't its current ReplicaSet's, so a change not rolled out yet is never overwritten. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. |
 | `scale` | 2 | reversible | Sets `replicas` (a whole number, 0 to 50). The undo restores the previous count. |
 | `restart_rollout` | 1 | forward-only | Restarts every pod, like `kubectl rollout restart` (annotation `heals.dev/restartedAt`). |
 | `isolate_workload` | 3 | reversible | Cuts a deployment's or a pod's traffic with a NetworkPolicy, keeping DNS and allowed peers. The undo deletes exactly that policy. Waits for approval in `assist`. |
@@ -840,7 +876,8 @@ treatment for `checkout` can never reach `payments`.
    answer: its outcome is unknown, and the healer ends the treatment
    `interrupted`.
 3. Undo data stays in the operator behind a random `undo_ref`, usable once.
-   Nonces are kept until expiry plus skew. The rate limit is per patient
+   Nonces are kept a minute past expiry plus skew, so a prune by another
+   patient's step can't drop one a step still being admitted needs. The rate limit is per patient
    (6 a minute).
 
 **On the link.** A `TreatmentRequest` is handed to the executor in its own
@@ -1005,7 +1042,9 @@ timeout 5 s, heartbeat 15 s, trust domain `heals.dev`.
 Healing (`config :healer, :healing`): verdict window 60 s, grace 10 s
 (`grace_ms`), settle window 30 s,
 step deadline 15 s, cooldown 60 s per incident and executor, budgets 3 per
-patient and 2 per fingerprint in 10 min (both per executor),
+patient and 2 per fingerprint in 10 min (both per executor), a proposal cap
+of 20 per patient and executor in 10 min shared fairly between the senders
+whose signals proposed them (`treatments.principal`),
 `containment_remedies` (`isolate_workload`), per-patient `modes`, and
 `enabled` (off in tests unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 
@@ -1042,13 +1081,21 @@ Probe link (`config :healer, :probe_link`): `max_connections` 16,384 in all
 (it proved its key then), and one past the share is closed then;
 `handshake_timeout_ms` 3 s for a TLS handshake, and at most
 `max_handshakes_per_address` 128 unfinished at once from one address (an
-IPv6 prefix of `handshake_ipv6_prefix` 64 bits): one more ends the
-address's oldest unfinished handshake; a denied certificate fails the handshake, and the connections it
+IPv6 prefix of `handshake_ipv6_prefix` 64 bits), `max_handshakes_per_ipv6_prefix`
+`[{56, 256}, {48, 512}]` for wider IPv6 prefixes, and `max_handshakes` in
+all (default an eighth of `max_connections`, 2,048): one more ends the
+oldest unfinished handshake under the bound it passed; a denied certificate fails the handshake, and the connections it
 has close once a stream on them finds it denied or expired; only HTTP/2
 POST with content-type `application/grpc` or `application/grpc+proto` and
-no `grpc-encoding` is served (`ProbeLink.Gate`), anything else is refused
-without a log line; a refused stream, at the gate or later, still takes a
-token of the sender's stream-open rate;
+no `grpc-encoding`, and a `grpc-timeout`, if any, of 1 to 8 digits and a
+unit that fits a timer, is served (`ProbeLink.Gate`), anything else is
+refused without a log line; every stream takes a token of the sender's
+stream-open rate at the gate, and one past the rate is answered
+`RESOURCE_EXHAUSTED` (`too_many_streams`) and its connection closed;
+`max_streams_per_connection` 16 streams at once on a connection; a probe's
+treatment result is handed to the executor rebuilt from its known fields
+(detail at most 1 KiB, undo ref 256 bytes) once per step, and a query's
+caller gets its first answer only;
 `max_sessions_per_sender` 1000 for a multi-patient probe and
 `max_sessions_per_patient` 128 for any other certificate; a message at most
 1.25 MiB (`:grpc` `max_message_length`), and one that stops arriving
@@ -1070,13 +1117,16 @@ Ingest and approvals API listeners: `max_connections` 4,096 and 1,024,
 Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
 (`reversible: 1, forward_only: 2, level_4: 2`), per-patient-glob `patients`,
 `max_pending_per_patient` 20 (per patient and executor, and a person's
-proposals have their own), `max_pending_per_principal` 200 (charged to the
+proposals have their own; shared fairly between the senders charged),
+`max_pending_per_principal` 200 (charged to the
 sender whose signals the runbook acts on; a contract breach to the probe
-that will act) and `max_pending_total` 1000, `sweep_ms` 5 s,
+that will act; shared fairly between its patients) and `max_pending_total` 1000, `sweep_ms` 5 s,
 `token_iterations` 210,000, `channels`, `identities`, `webhooks`,
 `webhooks_file`, `webhook_delivery` (queue 1000, 250 a webhook, 25 a
-patient within a webhook (`max_queue_per_patient`), 50 a sender within a
-webhook (`max_queue_per_principal`, the sender the request is charged to),
+patient within a webhook (`max_queue_per_patient`, shared fairly between
+executors, a person's proposals apart), 50 a sender within a
+webhook (`max_queue_per_principal`, the sender the request is charged to,
+shared fairly between its patients),
 4 at once, 8 attempts,
 1–60 s backoff, 10 s timeout; a newer event about a request replaces one
 still waiting), `callback_skew_s` 300, and `oidc`:

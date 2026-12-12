@@ -152,8 +152,9 @@ orders succeed end to end in flow mode, and prints a TLS check of the healer.
   load generator has its own (`shop-loadgen`) and is not a patient.
 - **heal-k8s runs in the cluster** (namespace `heals`) with
   `--patients checkout=shop-checkout;payments=shop-payments;...`. It reads
-  pods and deployments cluster-wide and may update Deployments and ConfigMaps
-  only in the shop's namespaces. checkout deploys without surge, so a bad
+  and watches pods and deployments only in the shop's namespaces (its roles
+  are bound there, one RoleBinding each) and may update Deployments and
+  ConfigMaps only there. checkout deploys without surge, so a bad
   revision takes the old pod down first, as a one-replica service does.
 - **Runbooks** for the run are in `examples/polyglot-shop/healer/playground.exs`,
   one per root fault, none for dependency symptoms.

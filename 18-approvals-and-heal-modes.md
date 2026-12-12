@@ -36,7 +36,7 @@ healer (`Healer.Healing.decide/1`):
 | **Nobody answered** | A request past its expiry is `expired` and its treatment never runs. **Nothing ever applies because nobody answered.** A still-degraded patient gets a fresh proposal with fresh evidence, after the cooldown, within budgets |
 | **Gate again** | The approval that completes a request re-runs the gate's checks (busy, frozen, budgets, verdict, the probe still offering the steps). If they refuse, nothing is recorded and the request stays pending |
 | **Audited first** | Every request, answer and state change is an intent log entry written before it takes effect: `approval_requested`, `approval` (one yes: who, channel, steps hash, reason), `approved` (all approvers), `approval_denied`, `approval_expired`, `approval_void` |
-| **Bounded** | 20 pending requests per patient and executor, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen. Per executor, so a patient's own app can't fill the room that the operator probe's treatments of it need, and a person's proposals have their own room |
+| **Bounded** | 20 pending requests per patient and executor, 200 per sender, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen. Per executor, so a patient's own app can't fill the room that the operator probe's treatments of it need, and a person's proposals have their own room. A sender's room is shared fairly between its patients, and a patient's between the senders charged: at the cap, a party holding less than the cap divided by the number of parties holding requests is still admitted, up to twice the cap, so the largest holders are refused first |
 
 States: `pending` → `approved` | `denied` | `expired` | `void`. The
 treatment's own state follows: `approved` (then it runs), or `denied`,
@@ -68,14 +68,19 @@ An approver (`Healer.Approvals.Approvers`) has an id (`alice`,
   Roles add up. `approve`: see, approve and deny. `deny`: see and deny.
   `kill_switch` (scope `*`): turn the healer's kill switch on or off.
 - **Relays**: the webhooks allowed to relay this person's answers. Empty by
-  default: a webhook can't answer for someone who didn't opt in.
+  default: a webhook can't answer for someone who didn't opt in. A relayed
+  approval counts only while the webhook is still in the list and the
+  webhook channel is on, so removing a relay voids what it relayed on
+  pending requests.
 - **Personal tokens**: `heals_<24 hex>_<43 base64url>`, 32 random bytes. The
   healer stores only a PBKDF2-HMAC-SHA-384 hash (16-byte salt, 210,000
   iterations) and compares in constant time. A token is printed once; a new
   one revokes the old; revoking or disabling works on the next request.
   `revoke` and `disable` record the time, and `save` and `oidc` keep it:
-  approvals given before it don't count, and OIDC tokens issued at or
-  before it are refused, also after the approver is restored or relinked.
+  approvals given before it don't count, and OIDC tokens issued before it,
+  or within `skew_s` (60 s) after it, are refused, also after the approver
+  is restored or relinked: an identity provider's clock may run that far
+  ahead of the healer's.
 
 ```sh
 mix healer.approvers add alice --by root --name "Alice" --role 'checkout/*=approve' --role '*=deny'
@@ -289,7 +294,10 @@ Never signal data, process state, message contents or secrets.
 One behaviour, `Healer.Approvals.Channel` (`describe/0`, `deliver/2`,
 `verify/1`), and several channels on at once (`:approvals, channels:`). A
 channel says who answered and how that was proven; it never decides whether
-the answer counts.
+the answer counts. A channel that isn't in `channels` neither sends nor
+takes answers: a webhook callback gets `403 unknown_webhook`, the API's
+approve and deny `403 channel_off`. The shell always answers, and the kill
+switch doesn't depend on `channels`.
 
 | Channel | Reaches people | Answers | Proof | Status |
 |---|---|---|---|---|
@@ -359,7 +367,7 @@ export HEALS_URL=https://healer.internal:7490 HEALS_CA=/etc/heals/ca.crt
 export HEALS_TOKEN_FILE=~/.config/heals/token        # mode 0600; or HEALS_TOKEN
 heals approvals [--patient checkout]
 heals show <id>
-heals approve <id> [--reason "..."] [--steps-hash <hash from show>]
+heals approve <id> [--reason "..."] [--steps-hash <hash from show>] [--full]
 heals deny <id> --reason "..."
 heals whoami
 heals kill-switch on|off
@@ -377,7 +385,10 @@ Text that a probe, a sender or another approver chose (kind, source,
 subject, reasons, advice) is printed quoted and cut short (64 characters,
 reasons and advice 160); characters that print as nothing are shown as
 `<U+XXXX>` and a run of spaces as `<N spaces>`, so such text can't look
-like rows of the view.
+like rows of the view. What an approval binds (patient, executor, steps)
+is shown up to 2048 characters a value; `approve` refuses when any of it
+would be cut, unless `--full` prints it uncut (with `--steps-hash`,
+`--full` says you saw it in full), and `show` notes what it cut.
 
 ### Webhooks
 
@@ -405,8 +416,12 @@ comparing in constant time, refusing a timestamp more than 5 minutes off,
 and dropping a delivery id it has seen. Any 2xx is success; otherwise up to 8
 attempts with exponential backoff (1 s doubling to 60 s, with jitter), 10 s
 per attempt, at most 64 KiB of answer read. The queue holds 1000 events
-(waiting, in flight or due for a retry); past it new events are dropped and
-logged, which never decides anything. `https` URLs are verified (TLS 1.3,
+(waiting, in flight or due for a retry), 250 a webhook, 50 a sender within a
+webhook and 25 a patient within a webhook; past them new events are dropped
+and logged, which never decides anything. A sender's 50 are shared fairly
+between its patients and a patient's 25 between executors (a person's
+proposals apart), up to twice each, so a patient's own app can't crowd out
+the notice of an operator probe's treatment of it. `https` URLs are verified (TLS 1.3,
 `ca_file` or the system's CAs); `http` only to loopback. Only patients in the
 webhook's `patients` are sent.
 

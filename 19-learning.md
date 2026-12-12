@@ -213,7 +213,8 @@ is enough for one healer. It can replace tier 3 later.
 
 **Advisory only.** When the healer proposes a treatment it asks
 `Healer.Learning.advice/1` for the most recent similar incident of the same
-patient (tier 1 or 2) that was treated, and records a sentence such as
+patient (tier 1 or 2) that was treated, asking for treated incidents only,
+so newer untreated incidents with the same fingerprint can't hide it, and records a sentence such as
 "a similar incident (bab1bc28, same fingerprint) was rolled back last time"
 in the treatment's `advice`, the `proposed` intent log entry, the log and the
 report. The gate never reads it, so it can never allow more. A failure to
