@@ -35,6 +35,7 @@ nothing. Only then is the code pushed.
 | 21 | 12 Dec 2026 | app `81a0961`, sdk-go `43da2c0`, sdk-py `c411a39`, sdk-rs `0ffcd0d` | 36 findings (9 medium, no high), 5 primitives; all fixed or narrowed |
 | 22 | 12 Dec 2026 | app `cf10c04`, sdk-go `0aa2910`, sdk-py `da795ab`, sdk-rs `76cb17e` | 32 findings (7 medium, no high), 3 primitives; all fixed or narrowed |
 | 23 | 12 Dec 2026 | app `29a6e06`, sdk-go `5505976`, sdk-py `15a151e`, sdk-rs `c586612` | 26 findings (5 medium, no high), 4 primitives; all fixed or narrowed. No Go findings |
+| 24 | 12 Dec 2026 | app `8ef5372`, sdk-go `af165bb`, sdk-py `4abfb6b`, sdk-rs `d4e6766` | 23 findings (6 medium, no high), no primitives; all fixed, one narrowed |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -666,6 +667,33 @@ and HTTP ingest, and `HEALS_APPROVALS_TRUSTED_PROXIES`,
 `HEALS_INGEST_TRUSTED_PROXIES`, `HEALS_APPROVALS_FORWARDED_HEADER`,
 `HEALS_INGEST_FORWARDED_HEADER`; nothing changes unless they are set.
 
+## Run 24: after the run 23 fixes
+
+**What was audited.** The same scope with the run 23 fixes in place. The
+reviewers confirmed 18 findings in app (6 medium), 2 low in Go, 1 low in
+Python and 2 low in Rust, with no primitives. Fixed together with run 23's
+#15 in code: with `trusted_proxies` set, the approvals API and HTTP ingest
+count each client behind a proxy by its forwarded address.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| heal-k8s caches | Deployments had no cap; lists were loaded whole before the cap; slim objects kept long strings; a rollback could reopen an isolation | Deployments capped per share (`--max-deployments`); lists paged 10 at a time and slimmed per page; every kept string bounded; rollback of an isolated deployment refused |
+| Shared OTLP and retention | One patient past the totals got a shared export refused; a shared sender's retention ignored patients | That patient is levelled to its share and the rest kept; retention levelled between the sender's patients |
+| Crash identity | Pids, text child ids and supervisor names let app users make new fingerprints at will; telemetry rules shared one | Unnamed supervisors named by module, pids and refs folded, text ids quoted; fingerprints bounded per group; each rule has its own subject |
+| Approvals | A retired runbook could start through the cache; ID tokens with extra audiences and no `azp` passed; PBKDF2 ran before the token's own limit | Answers read the runbook's state from the database; `azp` required with extra audiences, access-token claims refused; derivations run a few at once, after the token's bucket |
+| Listeners | `max_incomplete_per_peer` was sampled; new TLS handshakes had no rate | Counted from a message's prefix; handshake tokens per address and per listener on all three listeners |
+| Reports | A backslash before a pipe could break a table cell | Pipes and backslashes from peers shown as look-alikes |
+| SDKs | Acks counted toward the flood limit; resends held back results; Python counted frame starts only; Rust ignored a revoked intermediate; an overrun without rollback wasn't a change | Fixed in all three where they applied: first acks not counted, results and heartbeats between resends, every read counted, the chain checked against the file's CRLs, overruns counted |
+
+Narrowed: #14, text supervisor names can still make about 2,100 fingerprints
+in a window, more than one patient's incident cap; a tighter bound would
+fold real apps' signals.
+
+Changes for operators: new keys `trusted_proxies`, `forwarded_header`,
+`max_connections_per_proxy`, `token_checks_at_once`,
+`token_checks_wait_ms` and the handshake rates; heal-k8s `--max-deployments`;
+new OIDC refusals `untrusted_audience` and `access_token_claims`.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -683,6 +711,7 @@ and HTTP ingest, and `HEALS_APPROVALS_TRUSTED_PROXIES`,
 | 21 | 36 (9 medium), 5 primitives |
 | 22 | 32 (7 medium), 3 primitives |
 | 23 | 26 (5 medium), 4 primitives |
+| 24 | 23 (6 medium) |
 
 ## Facts for the operator
 
@@ -1419,3 +1448,39 @@ characters.
 - `7f94629568` Count overruns and healer rollbacks as changes before a local rollback
 - `ff7e83f484` Don't convert a signal time 2^63 s or more before the epoch
 - `d4e6766d7b` Shut a session's sockets down when it ends
+
+### Run 24
+
+**app**
+
+- `29760a4860` HTTP listeners: trusted_proxies, so clients behind a proxy each count under their own address
+- `635e8f12fb` learning report: a peer's pipes and backslashes become look-alikes (¦, ⧵), so no renderer's escape rules can end a table cell or code span early
+- `c26cd24eb6` heal-k8s: rollback_rollout and its undo refuse a deployment isolated now, so a template put back can't reopen an isolation through another policy
+- `2d7289446a` heal_probe signals: no pid, ref or port in a crash name, and text ids always quoted, so neither unnamed supervisors nor user text make new or borrowed sources
+- `400aea1e6a` heal-k8s watch: every string a slim object keeps is bounded (status image 512 bytes, reasons, phase and condition status 128, status names 253, revision only as up to 20 decimal digits, one condition kept), so the cache bounds hold whatever the object's size
+- `ace560caac` heal-k8s watch: deployments are cached under the same per-share cap as pods (--max-deployments, default 100; unlabelled ones never cached), and every list is paged 10 objects at a time from etcd with each page capped and slimmed before the next
+- `b43874c8d9` probe link: a peer's incomplete messages are counted from the moment a message's length prefix arrives to its last byte, and a stream past max_incomplete_per_peer is refused then, however the peer times them
+- `2ad4a846c4` TLS listeners: new handshakes take a token per address and per listener before they start (probe link, approvals API, HTTP ingest), so a flood of ClientHellos can't make the healer do key exchanges at its connection rate
+- `943dd199e5` approvals: an answer reads a learned runbook's state from the database, so one retired from another process voids its request at once, not after the runbook cache's cache_ms
+- `bd1a05c5b1` approvals OIDC: an ID token with audiences beside client_id needs azp naming it (without azp, client_id is its only audience), and one carrying an access token's scp, appid or cid is refused
+- `2f45da8087` approvals API: personal-token key derivations run a few at once for all addresses (token_checks_at_once), and a token already proven spends its credential's bucket before deriving, so one token from many addresses can't keep the healer's cores busy
+- `de672233f7` heal_probe queries: supervision_tree lists children only when the largest of specs, active and supervisors + workers is within the limit, so a :simple_one_for_one supervisor's are never listed past it (run 24 #15)
+- `772a48fa7b` heal_probe collector: a supervisor (kind and subject) adds a bounded number of fingerprints, then folds under heals.folded; a full buffer sheds from the group holding most; each telemetry rule is its own subject (run 24 #14, #17)
+- `c97bf65b64` heal_probe collector: the group's eviction pick in a helper of its own (credo)
+- `4bea9587c6` tls test: a probe with the healer verify_fun refuses a healer chain from another CA (unknown_ca), even when it carries the healer identity
+- `81629fb8bd` OTLP shares: one patient far past the totals is levelled, not a refusal of the shared export
+- `32632865bf` retention: a shared sender's bounds are levelled between its patients
+- `c727c65760` README: run 24 changes (shared OTLP levelled not refused, incomplete messages counted at the prefix, handshake rates, retention levelled per patient, probe crash names and fingerprint groups, heal-k8s deployment cap, paged lists and isolated-rollback refusal)
+- `2a26e60757` playground: load tools/dev/env.sh for the dev database password and intent-log key
+
+**sdk-go**
+
+- `17d1210a6e` Close run 24: uncounted answering acks, fair resends, intermediate CRLs, stopped applies
+
+**sdk-py**
+
+- `8f777c2a66` Close run 24: per-read frame charge, uncounted answering acks, intermediate CRLs, cancelled applies
+
+**sdk-rs**
+
+- `fdf537b6da` Close run 24: revoked intermediates, aborted overruns, uncounted answering acks
