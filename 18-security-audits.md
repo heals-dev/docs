@@ -31,7 +31,8 @@ nothing. Only then is the code pushed.
 | 17 | 12 Dec 2026 | app `9497598`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | 66 findings (1 high), 6 primitives; all fixed |
 | 18 | 12 Dec 2026 | app `e4fb931`, sdk-go `cf2c85b`, sdk-py `012a245`, sdk-rs `acc5f45` | 58 findings (no high), 5 primitives; all fixed or narrowed |
 | 19 | 12 Dec 2026 | app `f417c11`, sdk-go `b635a43`, sdk-py `1a49086`, sdk-rs `bc1da8b` | 37 findings (no high), 6 primitives; all fixed or narrowed |
-| 20 | 13 Dec 2026 | after the run 19 fixes | in progress |
+| 20 | 13 Dec 2026 | app `7aeaa82`, sdk-go `43255e0`, sdk-py `26c4d92`, sdk-rs `920b6bf` | 41 findings (5 medium, no high), 3 primitives; all fixed or narrowed |
+| 21 | 13 Dec 2026 | after the run 20 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -510,6 +511,33 @@ Narrowed, not closed: the step signature has no context string (a protocol
 change for a later revision); an OIDC approver's own bucket can still be
 drained by someone who knows the subject from a shared address.
 
+## Run 20: after the run 19 fixes
+
+**What was audited.** The same scope with the run 19 fixes in place. The
+reviewers confirmed 33 findings in app (5 medium) and 8 low ones in the SDKs,
+with 3 primitives. The count did not fall: each round's limits and buckets
+are new code the next round reads. This round's fixes aimed at whole classes
+instead of single places.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Approvals | Unverified OIDC tokens could drain a named approver's fallback bucket; a revoked approval could be given again | A token's signature is checked against the cached keys before a named bucket is spent; an approval that stopped counting can't be repeated by the same approver |
+| Keys and names | Patient names and other values of any size became rate-limit and table keys | Names are bounded where they enter, before any table keeps them |
+| Ingest | Totals were per request; invalid UTF-8 refused a whole protobuf export | Totals shared between resources; only the bad record is left out |
+| Healing and contracts | An app's runbook could hide an operator's; an empty window looked healthy for heartbeats sent by another sender | Runbooks with a busy executor are passed over; empty-window rules expect the patient's own probe unless `senders:` says otherwise |
+| Listeners | Per-address caps could be sidestepped across an IPv6 prefix | Caps per IPv6 /56 and /48; larger listener totals |
+| Probes | The probe's gRPC receive size followed the send size | The receive side is bounded separately |
+| SDKs | A clock stepped back could reopen replays; a healer could flood messages; reconnects could storm; a lost result could roll back over a newer step; no revocation check | Monotonic clocks and an expiry floor for forgotten nonces; a message cap per minute; backoff resets only after a stable session; rollback skips when a newer apply ran; an optional CRL file, checked at every handshake |
+
+Changes for operators: a contract rule that breaches on an empty window now
+expects readings from the patient's own probe unless it names `senders:`;
+`handshake_proof_ms` is gone; the approvals API allows 1,024 connections and
+ingest 4,096.
+
+Narrowed, not closed: opening a new incident still takes one global lock (a
+per-sender lock would break the global cap); OTLP JSON with invalid UTF-8 is
+refused whole, since it is not valid JSON.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -523,6 +551,7 @@ drained by someone who knows the subject from a shared address.
 | 17 | 66 (1 high), 6 primitives |
 | 18 | 58, 5 primitives |
 | 19 | 37, 6 primitives |
+| 20 | 41 (5 medium), 3 primitives |
 
 ## Facts for the operator
 
@@ -1004,3 +1033,66 @@ characters.
 - `da56f4d8c2` Drop signal data surely too large before converting it
 - `bb4fd1ef12` Send an out-of-range signal time as the time of reporting
 - `920b6bf11b` Pin setup-protoc to the commit of v3.0.0, not its tag object
+
+### Run 20
+
+**app**
+
+- `c2a36c4e87` healer repo: with no host configured, PGHOST is checked and pinned, a Unix socket counts as local
+- `a567f5e380` healer executor: a rollback never lifts a containment step (a later step failed, the kill switch, a late APPLIED)
+- `390120f4e1` healer approvals API: every limit and the lockout count an IPv6 client by its /64
+- `f5b3141b8e` healer healing: a treatment waiting for people holds its incident only for its own executor; the next free runbook is considered
+- `aa8ea92ae3` heal_protocol wire check: what skip mode keeps grows with the fields left out, not the fields kept
+- `2cc39f1e72` healer approvals API: past an address's limit a bearer is proven before it spends a named bucket; subjects are text; lookups bounded
+- `1ad28b4966` healer intent log: the kill switch restored at boot is the newest only if the chain after it holds (and reaches a configured anchor)
+- `b04f0ce5be` healer probe link: a certificate's share counts each finished handshake; a stalled handshake gives way to a new one on its address, IPv6 prefix configurable
+- `18d89bbf27` healer scribe: untreated reports take a sender's share first (bounded keys), then the patient's and the total
+- `b0f0a37b79` heal_probe link: a healer message is refused at a prefix over 64 KiB and must be complete within 5 s
+- `867947e8c9` healer approvals: the last revocation is kept: older OIDC tokens and approvals stay void after save or relink
+- `cc889e3432` healer approvals: an approver who approved may still deny, and the denial ends the request
+- `2a2943d58a` healer probe link: requests the adapter can't serve are refused at a gate, unlogged and charged a stream-open token; only plain gRPC framing is served
+- `dd39e06491` heal_probe queries: a supervisor past 1000 children is answered with counts, one supervision_tree at a time
+- `7bee9164f2` healer approvals: a person's proposal has its own per-patient room for pending requests; the total bound counts all
+- `60b27a3fc2` healer HTTP listeners: IPv6 counted by /56 and /48 too, the total 32 addresses' shares
+- `2a1a22a220` healer contract watch: a rule's senders (default the patient's own probe) are evaluated as a set of their own, so another principal can't fill the window they left empty
+- `fda3d18a16` heal_probe signals: control characters in a child or supervisor name are replaced; a signal that can't be made is counted as dropped
+- `f3d780e7b6` healer ingest: the OTLP totals are shared between resources, and a string that isn't UTF-8 leaves out its record only
+- `268c26a133` healer ingest: a patient names a bucket only once it is a name Triage stores, and bucket keys are bounded in bytes
+- `8ff6301ffd` healer approvals: a pending request is checked against its runbook as filled for the treatment's own namespace
+- `c9eaeee52a` heal_probe: a step refused unverified (rate limited) is remembered for the session, so it never runs later
+- `280bcbd42b` healer retention: each bound is pruned on its own, with a longer query timeout and an index for the per-sender bound
+- `62c70ddb88` healer triage: a capped sender reaches its open overflow incident without the open lock
+- `3547cec991` healer triage: credo cleanup (the locked open in its own function)
+- `93cc64b842` probelink, heal-k8s treat: a step refused unverified never runs later in its session; past 1200 healer messages a minute the session ends; refusal logs bounded
+- `2c71b0195f` heal_probe restart_child: a failed start is tried once more; a child left down is a partial change, not answered as a failure
+- `c617bb9e5d` heals CLI: runs of spaces are shown as their length; a peer's free text is quoted and cut short
+- `c2b50a518a` heal-k8s watch: the global owner-lookup budget holds every configured patient's share, so flooding patients leave the others theirs
+- `c6045c8ef7` README: this round's fixes (approvals proven before their bucket, revocation time kept, deny after approve, containment never rolled back, contract senders, intent log checked at start, ingest shares and UTF-8, listener prefixes, probe link gate, probe receive limits, refused steps remembered)
+- `81a096196c` Listener test: leave a loaded machine room before the request deadline
+
+**sdk-go**
+
+- `53e30f8455` Keep the executor's windows on the monotonic clock, not a wall ratchet
+- `9723a846d1` Bound healer messages per minute and read only a refused step's label
+- `b718b6842c` Charge maps, []byte values and the signal's names to the size budget first
+- `4c151c47f8` Back off after sessions cut at Welcome and resend only the oldest batch
+- `38021b4eb3` Don't roll back an undelivered step under a later apply
+- `43da2c01e5` Add ClientTLSWithCRL to refuse a revoked healer certificate
+
+**sdk-py**
+
+- `d69985ea83` Keep the executor's state on the monotonic clock, not a wall-clock ratchet
+- `285d0b714b` Bound the healer's messages a minute and never parse an unverified step's params
+- `56a158dac5` Charge a signal's kind, source and subject to its budget, and cut text first
+- `b507241a40` After a reconnect send the oldest batch alone, and back off unless a session held
+- `e342f1cdd8` Never roll back an undelivered step over a newer apply
+- `c411a39435` Refuse a revoked healer certificate when given a CRL
+
+**sdk-rs**
+
+- `a187391cb5` Keep no wall time in the executor, so a clock step can't lock it out
+- `d8778fb629` Bound the healer's messages, and label refusals without decoding
+- `3b9f5e17e5` Count kind, source and subject towards a signal's size first
+- `f8cc16775f` Resend only the oldest batch after a reconnect, and back off until stable
+- `faeebffdb9` Never roll back an undelivered step over a newer apply
+- `0ffcd0dce2` Check the healer's certificate against a CRL, read at every handshake
