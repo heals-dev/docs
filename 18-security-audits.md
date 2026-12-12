@@ -33,7 +33,7 @@ nothing. Only then is the code pushed.
 | 19 | 12 Dec 2026 | app `f417c11`, sdk-go `b635a43`, sdk-py `1a49086`, sdk-rs `bc1da8b` | 37 findings (no high), 6 primitives; all fixed or narrowed |
 | 20 | 13 Dec 2026 | app `7aeaa82`, sdk-go `43255e0`, sdk-py `26c4d92`, sdk-rs `920b6bf` | 41 findings (5 medium, no high), 3 primitives; all fixed or narrowed |
 | 21 | 13 Dec 2026 | app `81a0961`, sdk-go `43da2c0`, sdk-py `c411a39`, sdk-rs `0ffcd0d` | 36 findings (9 medium, no high), 5 primitives; all fixed or narrowed |
-| 22 | 13 Dec 2026 | after the run 21 fixes | in progress |
+| 22 | 13 Dec 2026 | app `cf10c04`, sdk-go `0aa2910`, sdk-py `da795ab`, sdk-rs `76cb17e` | 32 findings (7 medium, no high), 3 primitives; all fixed or narrowed |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -561,6 +561,34 @@ Changes for operators: multi-patient senders must export OTLP as
 old `heal-k8s-watch` ClusterRoleBinding on upgrade); new probe link keys
 `max_handshakes`, `max_handshakes_per_ipv6_prefix`, `max_streams_per_connection`.
 
+## Run 22: after the run 21 fixes
+
+**What was audited.** The same scope with the run 21 fixes in place. The
+reviewers confirmed 22 findings in app (6 medium), 1 medium and 3 low in
+Rust, 2 low in Go and 4 low in Python, with 3 primitives in app.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Ingest | One Alertmanager notification from a multi-patient token could mix patients; refused and over-size bodies left no trace; a negative OTLP enum value refused the whole export | One patient per notification (else `400`); refusals logged with the sender within its log budget; the bad record alone is left out |
+| Probe link | The Welcome allowed batches larger than the sender's burst; partly received messages per certificate were unbounded; failed handshakes filled the log; a deny-list entry could name no identity | Batches within the burst; `max_incomplete_per_peer` (16); failed handshakes not logged; a `HEALS_DENY_IDS` entry that can't match stops the healer at start |
+| Dev defaults | Plaintext link and tokenless ingest worked without an opt-in; the intent log used a published key | Both need `HEALS_INSECURE_LOOPBACK` / `HEALS_INGEST_INSECURE_LOOPBACK`; dev scripts make a random intent-log key, and the published one is refused outside tests |
+| Retention | Closed incidents were bounded only by age | `max_closed_incidents_per_patient` and `max_closed_incidents`, with an index for the prune |
+| Approvals | Revoked tokens, failed OIDC proofs, relayed answers after a revoke, credential-less API approvals and the list endpoint each had a gap | Active token set; `failed_proofs_*` bounds; a webhook answer counts only if signed after the last revoke; API approvals need a credential; `GET /v1/approvals` is fair per patient with `total` and `truncated`; a repair migration resets `not_before` from the intent log |
+| Healing and probes | `contract:` runbooks could name a namespace; a BEAM remedy that died mid-apply was recorded as failed and rolled back; Vitals crashed on huge values; heal-k8s caches kept whole objects | Such runbooks refused at start; that outcome is unknown, so the treatment ends `interrupted`; values over 1e15 dropped; caches keep bounded fields |
+| SDKs | A full buffer dropped from whatever came next; a long send could outlive the session's age; batches kept going out while `max_pending` waited; a far-future expiry crashed Rust; rollback could undo an undelivered step under a newer one | Drop from the busiest kind and source; a hard session deadline; no new batch while `max_pending` wait; the expiry is refused; rollback stops at the first newer step that stays |
+
+Narrowed: the heal-k8s pod cache has bounded fields but no per-patient count;
+an applied isolation always warns that connections opened before it may
+survive, with no setting; contract runbooks stored in the database are not
+checked at start, they never match.
+
+Changes for operators: an Alertmanager shared by several patients must
+`group_by: ['heals_patient']`; a shared OTLP collector keeps its batches under
+4 MB; dev needs the two loopback opt-ins and a dev database written with the
+old intent-log key must be dropped; new keys `max_incomplete_per_peer`,
+`max_closed_incidents_per_patient`, `max_closed_incidents`, `failed_proofs_*`;
+migrations add an incidents index and repair approvers' `not_before`.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -576,6 +604,7 @@ old `heal-k8s-watch` ClusterRoleBinding on upgrade); new probe link keys
 | 19 | 37, 6 primitives |
 | 20 | 41 (5 medium), 3 primitives |
 | 21 | 36 (9 medium), 5 primitives |
+| 22 | 32 (7 medium), 3 primitives |
 
 ## Facts for the operator
 
@@ -1198,3 +1227,61 @@ characters.
 - `824c2bc919` End each link session after at most an hour
 - `87f9d1d905` Document the reconnect backoff rule in the README
 - `76cb17e0dd` End a session past its age after a grace, whatever is in flight
+
+### Run 22
+
+**app**
+
+- `f57116d395` heal-k8s isolate_workload: the applied result and the remedy's description say connections established before the policy may survive, depending on the network plugin
+- `ce1c23cd08` healer approvals: a proposal or request is charged to an allowed sender of the incident that still has room, the opener first; refused only when none has
+- `952e334096` heal_probe: a remedy that raises, exits or dies once applying is unknown, not failed
+- `6749770678` heal_probe: Vitals drops a measurement beyond 1e15 instead of crashing the reporter
+- `9c65af6d8b` heal-k8s watch: the pod and owner caches keep a digest of each container's image, command and args, bounded labels, selectors and controller reference only; refused pods are cut to a stub; expired owner answers go on every insert
+- `d39b51d5b3` runbooks: refuse a contract runbook that names a namespace, at start and when matched
+- `33b0d21767` retention: bound closed untreated incidents per patient and in total, oldest first; index incidents by patient and first seen
+- `3186d4b8f3` intent log: fixed key in tests only; dev scripts make a random per-checkout key, and the healer refuses the published one outside tests
+- `f906493c05` approvals list: each patient's requests in turn, with the total and whether the list was cut; heals approvals says how many it shows
+- `ee766022b6` executor: an applied step keeps the probe's capped detail, in the treatment, the intent log and the incident report
+- `89b63ffb6f` approvals API: approvers' and webhooks' buckets in a table of their own, so names ingest senders invent can't push them out
+- `0efb4c1bf8` heal_protocol wire check: an enum value negative as an int32 (single, unpacked or packed) is a local fault, so only its record is left out of an OTLP export instead of the decoder refusing the whole
+- `319accef8a` healer ingest: an Alertmanager notification from a token for several patients holds one patient's alerts (route grouped by heals_patient), and refused notifications and over-size OTLP bodies are logged with their sender within its log budget
+- `8e1e2a88e9` healer config: plaintext probe link and tokenless ingest are on by default in test only; dev needs HEALS_INSECURE_LOOPBACK=1 / HEALS_INGEST_INSECURE_LOOPBACK=1, which healer.sh and ask.sh set
+- `a304d561dd` probe link: the Welcome's max_batch_size is at most the sender's signal burst (and its patient burst for a multi-patient probe), so a resent batch's tail past the burst is no longer never accepted
+- `7e98013d38` probe link: a peer may have at most max_incomplete_per_peer (default 16) streams found inside a message at a check; a stream found past it is closed at that check, so one certificate's streams can't hold their incomplete messages together
+- `41091ac7ca` probe link and ingest TLS: listeners set log_level :error, so OTP writes no line for each failed handshake an unauthenticated client causes
+- `9e5eb54040` probe link: a HEALS_DENY_IDS entry that names no identity this healer accepts (another trust domain, or a path other than /patient/<name> or /probe/<id>) stops the healer instead of revoking nothing
+- `f3d39c4544` approvals API: whether a token past its address's limit names an active credential is read from an in-memory set of active token ids, not a lookup bucket made-up ids drain; OIDC issuers' keys are read at start and when none is held
+- `94c45ea97d` approvals API: OIDC tokens past the address's limit get a signature check only while failed checks have room, per address and in all; approvers who signed in are charged per identity, and a token already proved isn't checked again
+- `217f589e3f` approvals webhooks: a callback counts only if signed after the approver's last revocation (by more than the callback skew), also when decided later
+- `3edb91544c` approvals: an API approval with no credential (recorded by an older healer) no longer counts; OIDC by email records "email"
+- `2634cab369` approvers: revoking an id that doesn't exist is refused (not_found), and logs nothing
+- `538cdd6e07` approvals migration: not_before from the last revoke or disable in the intent log, also for approvers and OIDC links restored before the upgrade
+- `61cc902a41` README: round 22 fixes (Alertmanager one patient per notification from a multi-patient token, refused and over-size bodies logged, negative enum values left out; dev opt-ins for plaintext link, tokenless ingest and the intent log key; Welcome batch within the burst, incomplete messages per peer, quiet failed handshakes, deny list entries that can match; closed-incident count bounds; contract runbooks without a namespace; approvals: active token ids, failed OIDC proofs, own throttle table, relays after revocation, API approvals without a credential, unknown revoke, list total, charge with room, not_before repair; applied-step detail, BEAM unknown outcomes, vitals bound; heal-k8s cache bounds and isolation note)
+- `0f4d4ca058` healer approvals test: a token another node makes active is found by a miss after the reload interval (coverage back over the threshold)
+- `2f2f993078` healer: Alertmanager refusal test for an unlabelled alert and a body that isn't JSON; known?/2 and unmatchable_deny_ids/2 lose defaults no caller uses (coverage back over the threshold)
+- `29a6e065cc` Healing test: wait for the second treatment to leave void before reading its state
+
+**sdk-go**
+
+- `9ef57b8ba2` When the buffer is full, drop from the kind and source with the most signals first
+- `df41843001` End a session a tenth past its age even inside a long send
+- `dee710f9f8` Send no new batch while MaxPending batches wait for an ack
+- `5505976fde` Don't roll back an undelivered step under a newer one that may still land or stays
+
+**sdk-py**
+
+- `30f0dc45fd` When the buffer is full, drop from the kind and source with the most signals first
+- `52e435052b` Count the healer's HTTP/2 frames by their headers, not only by h2 events
+- `61c39c30cf` Count the healer's frames from the moment the connection is made
+- `08ef4c0a01` Send no new batch while max_pending batches wait for an ack
+- `c9981b9839` Refuse a step whose expiry plus the clock skew passes the largest datetime
+- `15a151e5be` Don't roll back an undelivered step under a newer one that may still land or stays
+
+**sdk-rs**
+
+- `bc1350d82a` Refuse a step whose expiry plus the clock skew passes the largest time
+- `b02154e3e3` Bound a session by its age and grace from its Welcome, whatever it awaits
+- `2ba47e7aff` Don't roll back an undelivered step under a newer apply that overran
+- `5b2fb2684c` Stop rolling back undelivered steps once a newer one of them stays
+- `a4e9d4a501` When the buffer is full, drop from the kind and source with the most signals first
+- `c58661254b` Send no new batch while max_pending batches wait for an ack
