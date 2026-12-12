@@ -8,22 +8,18 @@ Draft, and not legal advice. Get a lawyer to look at it before the first public 
 - A sustainable business from self-hosted licences and support.
 - Fully usable in air-gapped environments, including licensing and updates.
 
-## Recommended split
+## Decided: Apache-2.0 for every part
 
-| Component | Licence | Why |
-|-----------|---------|-----|
-| `heal_core`, `heal_probe`, adapters/probes | **Apache-2.0** | Embedded in customers' own apps and infra. Must be permissive or legal teams block it. Includes a patent grant. |
-| `healer` (the brain) and the console | **AGPL-3.0**, plus a **commercial licence** | Fully open and self-hostable, but a cloud provider can't resell it as a closed service. Companies that won't accept AGPL buy the commercial licence. |
-| Enterprise add-ons | **Commercial** | Things that big, regulated buyers need and individuals don't (below). |
+Decided 12 Dec 2026 (ADR-0004). Every repository is under the Apache License
+2.0, copyright milsiz LLC: the healer and the console, heal-k8s, heal_probe and
+heal_core, the SDKs, cookbooks, skills, the docs and the site. It keeps public
+open source funds (NLnet / NGI Zero and others) and a CNCF path open, and
+avoids legal friction for the code customers embed or run in their clusters.
 
-Alternative if adoption matters more than protection: everything Apache-2.0,
-with an open-core enterprise edition. Simpler, friendlier, and easier to copy.
-Decide before the first outside contribution. Relicensing later is painful.
+## Paid add-ons (candidates)
 
-Avoid BSL/FSL/SSPL if "open source" is part of the pitch. They aren't
-OSI-approved, and security and public-sector buyers notice.
+Open core: the add-ons are separate, commercial products; the core stays Apache-2.0.
 
-## Enterprise / commercial edition (candidates)
 
 - SSO (SAML/OIDC), fine-grained RBAC, multi-tenant/multi-patient fleets
 - Compliance packs: control mappings and evidence exports for frameworks such
@@ -36,8 +32,8 @@ OSI-approved, and security and public-sector buyers notice.
 
 ## Contributions
 
-- Dual licensing (AGPL + commercial) needs the right to relicense contributions,
-  so use a **CLA**. Apache-only needs nothing more than **DCO** sign-offs.
+- Contributions are signed off with the **DCO** (`git commit -s`); no CLA,
+  since nothing is dual-licensed. Each repository has a `CONTRIBUTING.md`.
 - `SECURITY.md` with a disclosure process from day one. It's a security
   product, so this has to be there.
 

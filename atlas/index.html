@@ -462,7 +462,7 @@ end</pre></div></div>
     <rect class="n" x="20" y="100" width="150" height="56" rx="8"/><text class="h" x="34" y="124">patients/*</text><text class="s" x="34" y="144">patient_zero, …</text>
     <rect class="n" x="230" y="100" width="150" height="56" rx="8"/><text class="h" x="244" y="124">heal_probe</text><text class="s" x="244" y="144">Apache-2.0</text>
     <rect class="ok" x="440" y="100" width="150" height="56" rx="8"/><text class="h" x="454" y="124">heal_core</text><text class="s" x="454" y="144">types, behaviours</text>
-    <rect class="n" x="650" y="100" width="150" height="56" rx="8"/><text class="h" x="664" y="124">healer</text><text class="s" x="664" y="144">AGPL + commercial</text>
+    <rect class="n" x="650" y="100" width="150" height="56" rx="8"/><text class="h" x="664" y="124">healer</text><text class="s" x="664" y="144">Apache-2.0</text>
     <rect class="n" x="860" y="100" width="160" height="56" rx="8"/><text class="h" x="874" y="124">healer_web</text><text class="s" x="874" y="144">optional console</text>
     <rect class="n" x="440" y="200" width="150" height="56" rx="8"/><text class="h" x="454" y="224">evals</text><text class="s" x="454" y="244">runs both, scores</text>
     <path class="l" d="M170 128 H226" marker-end="url(#a5)"/><path class="l" d="M380 128 H436" marker-end="url(#a5)"/><path class="l" d="M650 128 H594" marker-end="url(#a5)"/><path class="l" d="M860 128 H804" marker-end="url(#a5)"/><path class="l" d="M515 200 V160" marker-end="url(#a5)"/>
@@ -483,14 +483,14 @@ end</pre></div></div>
 </div></section>
 
 <section id="licensing" class="band"><div class="wrap">
-  <h2>Open source core, with an offline commercial licence for self-hosted buyers</h2>
+  <h2>Apache-2.0 for every part, with paid add-ons for regulated buyers</h2>
   <div class="two">
     <div><div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>Licence</th><th>Why</th></tr></thead><tbody>
       <tr><td data-l="Part">heal_core, heal_probe, adapters</td><td data-l="Licence">Apache-2.0</td><td data-l="Why">Embedded in customers' code; must be permissive</td></tr>
-      <tr><td data-l="Part">healer, console</td><td data-l="Licence">AGPL-3.0 + commercial</td><td data-l="Why">Open and self-hostable; can't be resold as a closed SaaS</td></tr>
+      <tr><td data-l="Part">healer, console</td><td data-l="Licence">Apache-2.0</td><td data-l="Why">Open and self-hostable; keeps public open source funds and a CNCF path open</td></tr>
       <tr><td data-l="Part">Enterprise add-ons</td><td data-l="Licence">Commercial</td><td data-l="Why">SSO, RBAC, compliance packs, FIPS builds, air-gap bundles, support</td></tr>
     </tbody></table></div>
-    <p class="foot">Draft, not legal advice. The all-Apache open-core alternative stays open until the first public release. Avoid BSL/SSPL if "open source" is in the pitch.</p></div>
+    <p class="foot">Decided 12 Dec 2026 (ADR-0004). Copyright milsiz LLC. Contributions signed off with the DCO; no CLA.</p></div>
     <div><h3>Air-gapped delivery</h3>
       <ul class="tight"><li>Offline, signed licence file (Ed25519); no activation server, no phone-home</li><li>One offline bundle: images, releases, checksums, SBOM, signatures</li><li>Local models with checksummed manifests; customers bring the weights</li><li>Signed update bundles for remedy packs and vulnerability data</li><li>CLA for the dual-licensed parts</li></ul></div>
   </div>
@@ -518,8 +518,7 @@ end</pre></div></div>
   <ul class="tight">
     <li>First showcase: BEAM depth plus AppSec, or straight to Kubernetes and infra</li>
     <li>Rego in-process via WebAssembly, or OPA as a separate process (spike)</li>
-    <li>Licensing: AGPL + commercial vs all-Apache open core, before the first outside contribution</li>
-    <li>Smallest local model that still clears the eval bar</li>
+        <li>Smallest local model that still clears the eval bar</li>
     <li>Knowledge store: Postgres only, or vectors for similar incidents</li>
     <li>Settle window and recurrence horizon defaults per verdict</li>
     <li>Forward-only remedies with a tiny blast radius (a restart): allow at L0–L1 without approval?</li>
@@ -527,6 +526,7 @@ end</pre></div></div>
   <div id="changelog"><h2>Changelog</h2>
   <ul class="tight">
     <li><b>12 Dec 2026:</b> the polyglot shop and its playground moved from app to the cookbooks repository, next to the security recipes; kind or k3s</li>
+    <li><b>12 Dec 2026:</b> licence decided: Apache-2.0 for every part, DCO for contributions (ADR-0004)</li>
     <li><b>12 Dec 2026:</b> security response: response rather than detection, the detectors heals listens to, and the resilience lab</li>
     <li><b>12 Dec 2026:</b> installation plan for the release: one quick start and one checked path per setup</li>
     <li><b>12 Dec 2026:</b> security audits runs 21 to 23: one fair-share rule for shared caps, approvers safe from forged-token lockout, a shared Alertmanager without <code>group_by</code>, bounded heal-k8s caches, hard session deadlines in the SDKs; run 24 under way</li>
@@ -577,7 +577,7 @@ const sm=[["planned",""],["intent logged","undo plan first"],["applying",""],["a
 document.getElementById("sm").innerHTML=sm.map(([t,s],i)=>{const x=20+i*150;return `<rect class="n" x="${x}" y="40" width="130" height="50" rx="8"/><text class="h" x="${x+14}" y="${s?62:70}">${t}</text>${s?`<text class="s" x="${x+14}" y="80">${s}</text>`:""}<path class="l" d="M${x+130} 65 H${x+146}" marker-end="url(#a4)"/>`}).join("")+`<rect class="ok" x="770" y="40" width="170" height="50" rx="8"/><text class="h" x="784" y="62">kept</text><text class="s" x="784" y="80">new LKG snapshot</text>`;
 const road=[["Phase 0","Skeleton","heal_core, heal_probe allow-list, patient_zero with 3 faults, CI pinned by SHA; crash loop heals by hand","built"],["Phase 1","See, on any stack","Probe protocol v1, healer ingest and triage, BEAM collector, Kubernetes operator (Go), OpenTelemetry and Alertmanager ingest","built"],["Phase 2","Act","Built: mTLS, acks, OTLP protobuf, health contract v0, runbooks, policy gate, signed treatments, verification, rollback, intent log; the first heal; Kubernetes remedies (rollback, scale, restart), the flag remedy and the Go admission library; Go, Python and Rust SDKs, each in its own repository with ML-KEM-1024 key exchange; protocol 1.3; 23 security audit runs (run 15 the first with no findings, runs 16 to 23 over the Phase 2 round, run 24 under way). Also built: approvals (CLI, signed webhooks, OIDC sign-in), health contracts with OTLP metrics, NetworkPolicy isolation, the polyglot shop on kind. Next: delegated approvals and the trust-and-evidence model (22), heal modes (dry run, canary, rehearsal), ConfigMap revert"],["Release","Easy install","Try it in one command; Docker Compose, deb/rpm with systemd, a Helm chart, an air-gapped bundle, an Ansible role; heals doctor and a smoke heal at the end of each path",""],["Phase 3","Agents diagnose","Diagnostician and Planner, local-first models, eval suite, Legion spike; TypeScript and Java SDKs; exploring an optional kagent adapter (diagnosis over A2A, idle agents suspended with their memory, proposals only) and a heals MCP server",""],["Phase 4","Learning","Built: operator proposals; the Scribe's immutable incident reports; runbook candidates from kept, human-approved treatments, promoted only by a human to exact learned runbooks that start in assist; records, opt-in graduation, demotion; similar-incident lookup, advisory only","built"],["Phase 5","Console","Incidents, timelines, approvals, cluster views, cost and eval dashboards",""],["Phase 6","Surgeon","Sandboxed patches with regression tests, PRs, staged hot-load",""],["Later","Wider","Host agent, deploy-tool, IaC, secrets and supply-chain packs",""],["Later","Proof before apply","Dry run, canary, or a rehearsal on a disposable copy checked against the health contract, attached to the approval; opt-in, quorum can skip; no real egress from the copy",""]];
 document.getElementById("road").innerHTML=road.map(([p,n,d,s])=>`<div class="row"><b style="font-size:17px">${p}</b><div>${n}</div><div class="x">${d}</div><div class="x">${s?`<span class="tag g">${s}</span>`:""}</div></div>`).join("");
-const adr=[["0001","Elixir/OTP as the runtime; healer on its own node"],["0002","Jido as the agent backbone, Legion spike for diagnosis"],["0003","Separate Mix projects (poncho), no umbrella"],["0004","Apache-2.0 probes, AGPL-3.0 + commercial healer"],["0005","Local-first, provider-pluggable LLMs"],["0006","Health Contracts: deterministic, native rules + OPA/Rego"],["0007","Probes and packs by target; app, infra and ops as tags"],["0008","Heal any stack: Kubernetes first, language-neutral protocol, SDKs early"],["0009","The heals name, the heals-dev org, one repository per part"],["0010","Cryptography: TLS 1.3, hybrid post-quantum key exchange, ML-DSA-87"],["0011","Each SDK in its own, self-contained repository","accepted"],["0012","Learning down the ladder: human-promoted, exact, deterministic","accepted"]];
+const adr=[["0001","Elixir/OTP as the runtime; healer on its own node"],["0002","Jido as the agent backbone, Legion spike for diagnosis"],["0003","Separate Mix projects (poncho), no umbrella"],["0004","Apache-2.0 for every part, DCO for contributions"],["0005","Local-first, provider-pluggable LLMs"],["0006","Health Contracts: deterministic, native rules + OPA/Rego"],["0007","Probes and packs by target; app, infra and ops as tags"],["0008","Heal any stack: Kubernetes first, language-neutral protocol, SDKs early"],["0009","The heals name, the heals-dev org, one repository per part"],["0010","Cryptography: TLS 1.3, hybrid post-quantum key exchange, ML-DSA-87"],["0011","Each SDK in its own, self-contained repository","accepted"],["0012","Learning down the ladder: human-promoted, exact, deterministic","accepted"]];
 document.getElementById("adr").innerHTML=adr.map(([n,d,st="proposed"])=>`<tr><td data-l="ADR">${n}</td><td data-l="Decision">${d}</td><td data-l="Status"><span class="tag">${st}</span></td></tr>`).join("");
 for(const b of document.querySelectorAll(".copy"))b.addEventListener("click",async()=>{const t=b.nextElementSibling.textContent;try{await navigator.clipboard.writeText(t);b.textContent="Copied"}catch(e){b.textContent="Select and copy"}setTimeout(()=>b.textContent="Copy",1600)});
 }
