@@ -559,8 +559,9 @@ Facts the audit could not decide from the code, for the operator: the
 deployed proxy in front of HTTP ingest, the database's own roles (the intent
 log is append-only by trigger, and an owner role can still drop a trigger),
 and where the intent log's head is anchored outside Postgres. Stored signals
-are bounded per row and by rate, but nothing deletes old ones yet: plan a
-retention job for the `signals` table.
+were then bounded only per row and by rate; since run 17, `Healer.Retention`
+prunes them (see run 17), and since run 18 it also deletes closed incidents
+that no treatment refers to.
 
 ## Fix commits
 
