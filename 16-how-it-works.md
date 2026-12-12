@@ -201,7 +201,14 @@ others theirs.
   each container's image, command and args, at most 32 labels (past that the
   patient label only), the controller reference only, at most 64
   containers; a pod the patient mapping refuses is a stub, and owner
-  lookups keep the same slim fields, expired answers dropped on every insert. Its watch role is
+  lookups keep the same slim fields, expired answers dropped on every insert.
+  The pod cache holds at most `--max-pods` pods (default 1000) per patient
+  and namespace, and per namespace for pods of unconfigured patients, and
+  at most that times the number of shares in all; a pod past its share is
+  never cached (its watch events are dropped before the informer), the
+  first refusal of each share is logged, and a cached pod keeps its place
+  until deleted. Pods are listed and watched without watch-list streaming,
+  so every relist passes the cap. Its watch role is
   bound with a RoleBinding in each patient namespace, so a tenant in
   another namespace can't fill its memory.
 - **Identity.** The operator's certificate names it
@@ -233,11 +240,17 @@ For OTLP the patient is the resource attribute `heals.patient`, else
 `service.name`. That name comes from the sender: a collector or
 Alertmanager shared by several patients' apps must set it (or the
 `heals_patient` label) itself from a source it trusts, and each patient
-should have its own token, scoped to it. An Alertmanager shared by several
-patients groups its route by `heals_patient`: a notification from a token
-for several patients holds one patient's alerts, or it gets `400`, so one
-patient's alerts past a bound refuse only that patient's notification.
-Refused notifications are logged with their sender, within its log budget. Bodies and messages are cut to 200 characters; attributes are
+should have its own token, scoped to it. An Alertmanager notification is
+split by each alert's `heals_patient` (`Ingest.Alertmanager.split/2`), so a
+shared Alertmanager needs no `group_by`: each alert is checked (32 levels,
+50,000 values) and decoded on its own, an alert for a patient the token may
+not name is refused, and the alerts kept share 50,000 values by patient
+(`Healer.FairShare`). One patient's alert past a bound, of the wrong type, or
+past its fair share is left out alone and logged (past a share within that
+patient's log budget). Only the 4 MB body limit stays whole: bound alert
+sizes at the source, or group by `heals_patient`, if one patient's alerts
+can be huge. The content type is checked before the body is read, and a
+refusal before the body is in closes the connection. Bodies and messages are cut to 200 characters; attributes are
 not copied, since they often carry request data.
 
 **Protobuf and JSON share one set of rules.** `Ingest.OTLPProto` decodes
@@ -624,7 +637,10 @@ fixed `"namespace"` param matches only an incident from that namespace. A
 crash in one namespace of a patient can't start a remedy on the same-named
 workload in another. A contract breach has no namespace, so a `contract:`
 runbook with `namespace:` or a `"namespace"` step param stops the healer at
-start, and one stored in the database never matches. An incident with no signal from one of the runbook's
+start. One in the database is refused when stored (a promotion fails with
+`:contract_namespace`, and a constraint refuses such a row unless retired);
+one stored before stops the healer at start, naming it, until it is
+retired with `mix healer.learning retire <name>`. An incident with no signal from one of the runbook's
 senders doesn't match it, and the match and the plan use one lookup of the
 namespace. Crashes of one workload in two namespaces still share
 one incident and its cooldown. Patient zero's runbook: when
@@ -880,7 +896,10 @@ All are domain `infra`, blast radius `application`
   tests its UID and patient label, and if that fails the policy is deleted.
 - A new NetworkPolicy may leave connections established before it open,
   depending on the network plugin; heal-k8s neither ends nor checks them.
-  The applied result's detail says so, and the healer keeps an applied
+  The applied result's detail says so, unless the operator runs with
+  `--networkpolicy-ends-established` (its plugin ends them, checked on the
+  cluster): then the detail says new and established connections are cut.
+  The healer keeps an applied
   step's detail (at most 1 KiB) in the treatment, the intent log and the
   incident report. Restart or delete the pods to end such connections.
 - The undo deletes the policy only if its UID and id match, with UID and

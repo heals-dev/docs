@@ -589,6 +589,42 @@ old intent-log key must be dropped; new keys `max_incomplete_per_peer`,
 `max_closed_incidents_per_patient`, `max_closed_incidents`, `failed_proofs_*`;
 migrations add an incidents index and repair approvers' `not_before`.
 
+Follow-up (closing what run 22 narrowed, and run 23's #4, #8 and #16 in
+the same areas):
+
+- The heal-k8s pod cache holds at most `--max-pods` (default 1000) pods
+  per patient and namespace, and per namespace for unconfigured patients;
+  past its share a pod is not cached, and the first refusal is logged.
+- `--networkpolicy-ends-established` says the network plugin ends
+  connections opened before an isolation; only without it does the applied
+  result warn that they may survive. heal-k8s still can't see or end such
+  connections itself: that needs node-level access to conntrack.
+- A database contract runbook naming a namespace is refused when stored
+  (promotion, and a constraint on rows not retired); one stored before
+  stops the healer at start until it is retired.
+- The probe-link and ingest TLS listeners' log-capture tests fail without
+  `log_level: :error` on OTP 28.5: failed handshakes write no line.
+- An Alertmanager notification is split by each alert's `heals_patient`, so
+  a shared Alertmanager no longer needs `group_by`; each alert is checked
+  and decoded alone, and patients share the values a notification may hold
+  (fair share). The 4 MB body limit still covers the whole notification.
+  The content type is checked before the body is read (run 23 #8).
+- An OIDC approver linked by subject keeps a proof bucket of its own past
+  its address's limit, also before its first sign-in (run 22 #9 was
+  closed for personal tokens only).
+- A relayed approval counts only while its webhook is loaded, has a
+  callback secret and covers the patient (run 23 #4); a repair migration
+  gives an OIDC link moved to another approver the `not_before` of its
+  earlier approver's revocation (run 23 #16).
+- The dev scripts drop and make again a `heals_dev` database written with
+  the old published intent-log key, with a one-line notice.
+
+Changes for operators after the follow-up: no `group_by` for a shared
+Alertmanager (still a choice if one patient's alerts can be huge); new
+heal-k8s flags `--max-pods` and `--networkpolicy-ends-established`; a stored
+contract runbook naming a namespace must be retired before the healer
+starts; migrations add a runbooks constraint and repair moved OIDC links.
+
 ## Summary
 
 | Runs | Findings fixed |

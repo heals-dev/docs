@@ -356,13 +356,14 @@ A separate listener (`config :healer, :approvals_api`, default
   own bucket and is verified in full. So clients without a credential behind the
   same proxy or NAT can't lock approvers out. Failed OIDC checks past the
   address's limit are charged per approver identity and address for an
-  identity that signed in since the start, else per address
-  (`failed_proofs_per_second`, `failed_proofs_burst`), and always for all
-  addresses (`failed_proofs_total_*`). With those buckets empty a token is
-  still checked, `unproven_checks_at_once` (1) at a time, each waiting at
-  most `unproven_checks_wait_ms` (1 s) before `429`, so forged tokens can't
-  lock an approver out of deny and the kill switch; a token already proved
-  isn't checked again.
+  identity that signed in since the start or that an active OIDC link
+  names by subject (held in memory with the active token ids), else per
+  address (`failed_proofs_per_second`, `failed_proofs_burst`), and always
+  for all addresses (`failed_proofs_total_*`). With those buckets empty a
+  token is still checked, `unproven_checks_at_once` (1) at a time, each
+  waiting at most `unproven_checks_wait_ms` (1 s) before `429`, so forged
+  tokens can't lock an approver out of deny and the kill switch; a token
+  already proved isn't checked again.
   The issuers' keys are read at start. The API's buckets have a table of
   their own, so ingest senders' keys can't push them out. Bodies at most 16 KiB of JSON,
   and the body must arrive within `request_timeout_ms` (30 s) or the request
