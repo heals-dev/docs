@@ -116,7 +116,12 @@ rule's `when/2` decides whether an event is a symptom; matching events become
 
 **Buffering.** `HealProbe.Collector` holds signals in a bounded queue
 (`max_buffer` 1000 signals and `max_buffer_bytes` 4 MiB, `batch_size` 100,
-`flush_ms` 500). When full it drops the oldest and counts it; the count goes out as `SignalBatch.dropped`. A batch the
+`flush_ms` 500). One fingerprint (one crash, one telemetry rule) may add at
+most `fingerprint_limit` 10 signals per `fingerprint_window_ms` 1 s; the
+rest are dropped and counted. When full it drops the oldest signal of the
+fingerprint with the most buffered (the oldest of all when none has more
+than one) and counts it, so one repeated failure can't push out the
+patient's others; the count goes out as `SignalBatch.dropped`. A batch the
 link can't take stays in the buffer.
 
 **The link.** `HealProbe.Link` dials out (the app opens no port), sends
@@ -175,9 +180,11 @@ Kubernetes remedies (8i).
 The source is the pod's stable owner (`deployment/checkout`, not the pod), so
 every replica's problem shares one fingerprint. `internal/signal` turns a
 symptom into a wire signal (namespace and reason travel in `data`). Each
-patient may send 20 symptoms a second, bursts of 100; the rest are dropped
-and counted (`rate_limited`), so one patient's pods can't crowd the others
-out of the operator's budget at the healer. Finding a pod's owner costs an API lookup
+patient may send 20 symptoms a second, bursts of 100 (with more than ten
+configured patients 200/n a second and bursts of 1000/n, so all of them
+together fit the healer's 200 a second for the operator's certificate); the
+rest are dropped and counted (`rate_limited`), so one patient's pods can't
+crowd the others out of the operator's budget at the healer. Finding a pod's owner costs an API lookup
 from a budget of 1 a second (bursts of 10) for each patient, under a total
 that holds every configured patient's share, so flooding patients leave the
 others theirs.
@@ -290,7 +297,9 @@ report for, and resources that name none or repeat it, share one part),
 then between each patient's resources: small resources keep all their
 records, and the largest give up the records past their share, counted as
 rejected in the partial-success answer. An app can't shrink the others'
-share by splitting its data into many resources. A resource, scope or record holding a string that
+share by splitting its data into many resources. Sharing measures at most
+four times the totals; an export past that is refused whole, so a small
+gzip body can't make the healer measure millions of fields. A resource, scope or record holding a string that
 isn't UTF-8 is left out the same way; the rest of the export is decoded.
 
 **Connections.** Ingest and the approvals API accept connections through
@@ -424,7 +433,7 @@ BEAM probe answers (`HealProbe.Queries`):
 | `vm` | OTP release, uptime, process/port/atom counts and limits, memory |
 | `top_processes` (`by`: memory, message_queue_len, reductions; `limit` ≤ 50) | the top processes, with the value they were ranked by |
 | `process_info` (`name`) | counters for one registered process |
-| `supervision_tree` (`supervisor`, `depth` ≤ 4) | children, nested: at most 100 a supervisor and 1000 in all, ids cut to 200 characters, `"truncated": true` when some were left out; a supervisor of more than 1000 children is answered with its counts only; one such query at a time |
+| `supervision_tree` (`supervisor`, `depth` ≤ 4) | children, nested: at most 100 a supervisor and 1000 in all, ids cut to 200 bytes, about 128 KiB in all, `"truncated": true` when some were left out; a supervisor of more than 1000 children is answered with its counts only; one such query at a time |
 
 Never returned: process state, messages, the process dictionary. Names are
 matched against existing atoms only. At most 4 queries run at once, 2 s each,
@@ -471,7 +480,9 @@ a policy gate and signed steps. No model is involved.
 
 ```
 incident opened/updated ──telemetry──► Healer.Healing
-                                         │ busy? (treatment running for the patient;
+                                         │ busy? (treatment running for the patient,
+                                         │        unless the patient's own app runs it
+                                         │        and this executor is another;
                                          │        per executor: this incident waiting for
                                          │        people or within the cooldown)
                                          ▼
@@ -827,7 +838,7 @@ steps.
 
 | Remedy | Level | Reversibility | What it does |
 |---|---|---|---|
-| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. Refused on a paused deployment, one its controller hasn't synced, or one whose template isn't its current ReplicaSet's, so a change not rolled out yet is never overwritten. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. |
+| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. Refused on a paused deployment, one its controller hasn't synced, or one whose template isn't its current ReplicaSet's, so a change not rolled out yet is never overwritten. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. The rollback and its undo refuse a template without the `heals.dev/patient` label the current pods carry, or newly on the host network, so they can't take an isolated deployment's pods out of its isolation policy. |
 | `scale` | 2 | reversible | Sets `replicas` (a whole number, 0 to 50). The undo restores the previous count. |
 | `restart_rollout` | 1 | forward-only | Restarts every pod, like `kubectl rollout restart` (annotation `heals.dev/restartedAt`). |
 | `isolate_workload` | 3 | reversible | Cuts a deployment's or a pod's traffic with a NetworkPolicy, keeping DNS and allowed peers. The undo deletes exactly that policy. Waits for approval in `assist`. |
@@ -1074,7 +1085,10 @@ Healing (`config :healer, :healing`): verdict window 60 s, grace 10 s
 step deadline 15 s, cooldown 60 s per incident and executor, budgets 3 per
 patient and 2 per fingerprint in 10 min (both per executor), a proposal cap
 of 20 per patient and executor in 10 min shared fairly between the senders
-whose signals proposed them (`treatments.principal`),
+whose signals proposed them (`treatments.principal`), and of
+`proposals_per_principal` 100 per sender across its patients in the same
+window, shared fairly between those patients (the healer's contract sender
+exempt),
 `containment_remedies` (`isolate_workload`), per-patient `modes`, and
 `enabled` (off in tests unless a test turns it on). Runbooks: `config :healer, :runbooks`.
 
@@ -1101,8 +1115,11 @@ with the most rows give theirs up first, oldest first; at most
 `max_rows_per_sender` 1,000,000 a sender for all its patients. A closed
 incident no treatment refers to is deleted `max_age_days` after it closed,
 and past `max_closed_incidents_per_patient` 10,000 for its patient or
-`max_closed_incidents` 1,000,000 in all, oldest first (an index on
-`incidents (patient, first_seen_at)` serves it).
+`max_closed_incidents` 1,000,000 in all: the senders that opened the most
+(`incidents.opener`; older incidents count as one sender) give theirs up
+first, oldest first, and an incident that also holds another sender's
+signals isn't deleted on its opener's account (indexes on `incidents
+(opener, first_seen_at)` and `(patient, opener, first_seen_at)` serve it).
 Each bound is pruned in its own step, so one that fails is logged with its
 name and the others still run; pruning queries may take `query_timeout_ms`
 5 min, and an index on `(sender, received_at, id)` serves the per-sender

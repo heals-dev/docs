@@ -181,8 +181,12 @@ Without histograms it is the nearest-rank percentile of the values.
   token can have. While the breach lasts it is raised again every 30 s.
   Each rule is evaluated over every sender's readings, the patient's own,
   each runbook's senders, and each of the last 8 senders that reported for
-  the patient on its own, so one sender's healthy readings can't hide
-  another's breach. Over the patient's own readings and over one sender's
+  the patient on its own, plus 8 of the others in turn each round (of at
+  most 1 000), so one sender's healthy readings can't hide another's breach
+  for long. A patient whose evaluation or signal fails is skipped with a log
+  line; the round goes on to the others. A reading whose `value`, `count`
+  or `errors` is over 32 bytes as text, or whose `bounds` or `buckets` are
+  over 2 048 bytes as text, is no reading. Over the patient's own readings and over one sender's
   alone, a rule breached only because its window is empty (`absent:`, a
   count that 0 breaches, `missing: degraded`) doesn't count: that sender may
   never report the vital, while another's readings are there. A rule's own

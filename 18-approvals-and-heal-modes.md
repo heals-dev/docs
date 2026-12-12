@@ -354,17 +354,24 @@ A separate listener (`config :healer, :approvals_api`, default
   a real token needs; a callback for
   a configured webhook only if its signature holds. Each then spends its
   own bucket and is verified in full. So clients without a credential behind the
-  same proxy or NAT can't lock approvers out. An OIDC token past the
-  address's limit is checked only while failed checks have room: per
-  approver identity that signed in since the start, else per address
-  (`failed_proofs_per_second`, `failed_proofs_burst`) and for all addresses
-  (`failed_proofs_total_*`); a token already proved isn't checked again.
+  same proxy or NAT can't lock approvers out. Failed OIDC checks past the
+  address's limit are charged per approver identity and address for an
+  identity that signed in since the start, else per address
+  (`failed_proofs_per_second`, `failed_proofs_burst`), and always for all
+  addresses (`failed_proofs_total_*`). With those buckets empty a token is
+  still checked, `unproven_checks_at_once` (1) at a time, each waiting at
+  most `unproven_checks_wait_ms` (1 s) before `429`, so forged tokens can't
+  lock an approver out of deny and the kill switch; a token already proved
+  isn't checked again.
   The issuers' keys are read at start. The API's buckets have a table of
   their own, so ingest senders' keys can't push them out. Bodies at most 16 KiB of JSON,
   and the body must arrive within `request_timeout_ms` (30 s) or the request
   gets `408`. At most 32 connections from one address (an IPv6 /64), at most
   100 requests a connection; an answer sent before the body was read closes
-  the connection.
+  the connection. Behind a proxy or tunnel every client shares one
+  address's 32: a proxy that less-trusted clients can reach must limit
+  connections per client and buffer each request, or one client can hold
+  them all.
 - **Refusals** are a status and a code: `401 unauthorized`, `403 forbidden |
   self_approval | needs_direct_approver | not_relayed | unknown_approver`,
   `404 not_found`, `409 stale_steps | already_decided | void | not_pending:* |
