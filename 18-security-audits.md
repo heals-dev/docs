@@ -32,7 +32,8 @@ nothing. Only then is the code pushed.
 | 18 | 12 Dec 2026 | app `e4fb931`, sdk-go `cf2c85b`, sdk-py `012a245`, sdk-rs `acc5f45` | 58 findings (no high), 5 primitives; all fixed or narrowed |
 | 19 | 12 Dec 2026 | app `f417c11`, sdk-go `b635a43`, sdk-py `1a49086`, sdk-rs `bc1da8b` | 37 findings (no high), 6 primitives; all fixed or narrowed |
 | 20 | 13 Dec 2026 | app `7aeaa82`, sdk-go `43255e0`, sdk-py `26c4d92`, sdk-rs `920b6bf` | 41 findings (5 medium, no high), 3 primitives; all fixed or narrowed |
-| 21 | 13 Dec 2026 | after the run 20 fixes | in progress |
+| 21 | 13 Dec 2026 | app `81a0961`, sdk-go `43da2c0`, sdk-py `c411a39`, sdk-rs `0ffcd0d` | 36 findings (9 medium, no high), 5 primitives; all fixed or narrowed |
+| 22 | 13 Dec 2026 | after the run 21 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -538,6 +539,28 @@ Narrowed, not closed: opening a new incident still takes one global lock (a
 per-sender lock would break the global cap); OTLP JSON with invalid UTF-8 is
 refused whole, since it is not valid JSON.
 
+## Run 21: after the run 20 fixes
+
+**What was audited.** The same scope with the run 20 fixes in place. The
+reviewers confirmed 25 findings in app (7 medium), 2 medium and 3 low in
+Rust, 2 low in Go and 4 low in Python, with 5 primitives. This round's fixes
+favoured simple bounds and one shared rule over new mechanisms.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Shared caps | Each cap (incidents, approval queue, webhook queue, proposals) had its own sharing rule, and one party could crowd out the rest | One fair-share rule (`Healer.FairShare`) for all of them; totals stay hard limits |
+| Ingest | OTLP JSON from a multi-patient token could name any patient; a resource could repeat its identity; duplicate token values were accepted | OTLP JSON only from a one-patient token; repeated identities skipped; duplicate tokens stop the healer at start |
+| Probe link | Bad `grpc-timeout` values, oversized results and too many unfinished handshakes per IPv6 prefix | Refused at the gate; results rebuilt small before sending; handshake caps per prefix and in total; streams over the open rate end the connection |
+| Approvals | A removed relay's approvals still counted; a channel not configured took answers; revocation ignored clock skew | Relayed approvals end with the relay; unknown channels get 403; the cut-off allows for skew |
+| Healing | Bad signal times and kinds reached the open lock; placeholders expanded inside inserted values | Rejected first; placeholders filled in one pass with a params bound |
+| Probes and heal-k8s | Unbounded interim headers and length prefixes; `rollback_rollout` on a paused deployment; a cluster-wide watch | Bounded; paused or unsynced deployments refused; only the patients' namespaces are watched, with a RoleBinding per namespace |
+| SDKs | TLS session resumption skipped the CRL check; floods counted per session; reconnect resets differed; a late remedy could roll back over a newer step | No resumption; sessions end after an hour so the handshake checks again; floods counted across sessions; one backoff rule (30 s of stable session) in all three |
+
+Changes for operators: multi-patient senders must export OTLP as
+`http/protobuf`; heal-k8s's watch role is now bound per namespace (delete the
+old `heal-k8s-watch` ClusterRoleBinding on upgrade); new probe link keys
+`max_handshakes`, `max_handshakes_per_ipv6_prefix`, `max_streams_per_connection`.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -552,6 +575,7 @@ refused whole, since it is not valid JSON.
 | 18 | 58, 5 primitives |
 | 19 | 37, 6 primitives |
 | 20 | 41 (5 medium), 3 primitives |
+| 21 | 36 (9 medium), 5 primitives |
 
 ## Facts for the operator
 
@@ -1097,3 +1121,80 @@ characters.
 - `f8cc16775f` Resend only the oldest batch after a reconnect, and back off until stable
 - `faeebffdb9` Never roll back an undelivered step over a newer apply
 - `0ffcd0dce2` Check the healer's certificate against a CRL, read at every handshake
+
+### Run 21
+
+**app**
+
+- `72b11412aa` heal-k8s treat: a spent nonce is kept a minute past its step's last fresh instant, so another patient's prune can't re-admit a replay judged fresh just before
+- `4575513796` heal-k8s rollback_rollout: a paused deployment, one its controller hasn't synced, or a template not the current ReplicaSet's is refused, so a pending change is never overwritten
+- `c16ed18b73` Probe link gate: a grpc-timeout the adapter can't read is refused before it, unlogged, with its stream-open token
+- `e339fab1ab` heal_probe inbound: an oversized length prefix already in grpc's buffer when the watch begins stops the stream, as one that arrives later does
+- `eb430275e9` healer incident: every incident process arms its quiet timer at start; a failed close is retried (three attempts) and never crashes; a crashed process is not restarted, so it can't end the shared supervisor
+- `df5b404a6d` heal_probe inbound: more than 8 headers, trailers and errors (interim responses) on the stream stop it as a misbehaving peer
+- `a58fd23e42` healer approvals: a relayed approval counts only while the approver still lists its webhook in relays and the webhook channel is on
+- `7737f12ed1` heal-k8s watch: only the patients' namespaces are listed and watched, each with its own informers, caching only the fields detect reads; the watch role is bound per namespace
+- `18c28a13c6` Probe link session: a step's result and a query's answer go on once, rebuilt small and copied, never the decoded message
+- `c240a64920` healer approvals: a channel not in channels takes no answers (webhook callbacks refused as unknown_webhook, API answers as channel_off)
+- `903cdc7795` heal-k8s README, polyglot-shop README: the watch covers only the patients' namespaces, bound per namespace; rollback_rollout refuses a change not rolled out yet
+- `c14c35541e` Probe link transport: unfinished TLS handshakes are bounded per IPv6 /56 and /48 and in all, the oldest giving way
+- `96340811a9` heal_probe link: only a Welcome or a Refusal is taken before the Welcome; results finished while disconnected share the refusal log limit; only a session that lasted a minute resets the backoff
+- `f3abe6655a` healer approvals: an OIDC token counts as issued after a revocation only past the clock skew validation allows
+- `1c2cf183a6` healer triage: a signal's time before 1970 (or not a date-time), or a kind or severity outside the protocol, is rejected before the open lock; times are kept as UTC, so an incident's opening insert never fails on what a sender chose
+- `25c9bbbe4d` heal_probe: the collector's buffer and the link's unacknowledged batches are bounded by encoded bytes too (4 MiB and 8 MiB, as in the Go link)
+- `10f3f43b70` healer triage: a sender's incident cap is shared fairly between its patients: at the cap a patient below its share (cap / patients holding) still opens incidents, up to twice the cap, so the largest holders overflow first
+- `e7d111b89c` healer migrations: approvers revoked before revoked_at existed are revoked again from the intent log; legacy approvals without a credential stop counting on pending requests
+- `4e6a472ef8` healer learning: advice queries only past incidents with a treatment, so newer untreated ones can't hide the last treated one
+- `0e700af51e` heal_protocol wire check, healer OTLP: a field the decoder refuses (wrong wire type, bad field number, packed run cut short) leaves out its record or span, not the whole export
+- `a46bf3fce0` healer OTLP limits: the protobuf totals are shared by patient, then between that patient's resources, so many resources from one app don't cut the others' share
+- `8edb5c7e06` healer OTLP: a resource that names heals.patient or service.name more than once is skipped and counted, JSON or protobuf, so no copy of either decides the patient
+- `4be25d5a33` healer OTLP ingest: JSON only from a token for one patient (or tokenless loopback), 415 otherwise, so one app's record can't refuse a shared collector's whole export
+- `725c7385ca` healer ingest tokens: one token value configured twice (under two ids, or as the short form and an entry) is refused at startup
+- `bc87e49de2` healer runbooks: params are filled in one pass over the runbook's own text (inserted values never filled again); a plan whose filled params pass the 4096-byte step bound is refused; an overlong namespace names nothing
+- `0c1d1d6810` heal_protocol wire check: an invalid field number is checked before the field is walked (credo nesting)
+- `c2e8cb56ca` Probe link gate: every stream takes its open token there; one past the rate is refused and its connection closed, at most 16 streams a connection
+- `e34b1e51df` dev healer.sh: its ingest token reports for payments only, so ingest-demo's OTLP JSON is still taken
+- `d86cc42b27` healer: caps shared by sub-parties follow one fair-share rule past the cap (approval queue per principal and patient, webhook queue per principal and patient, proposals per patient and executor), up to twice the cap
+- `191dfc263a` heals CLI: what an approval binds is never approved cut short; --full shows it uncut
+- `5baacd55fa` healer session test: a multi-patient probe's cap counts a third patient's fair share
+- `268cda5519` healer approvals: credo cleanup (Channel and OIDC aliased)
+- `ce2fbfcced` mtls test: a stalled handshake past the address's share closes the first one the listener accepted, whichever socket that is
+- `e250f9c79e` healer triage: the per-sender incident cap uses Healer.FairShare, the one fair-share rule of the approval, webhook and proposal caps
+- `19e036f051` README: this round's fixes (OTLP JSON from one-patient tokens, shares by patient, repeated identity attributes, decoder-refused fields, token values unique; probe link grpc-timeout, stream-open close, handshake prefixes and total, rebuilt results; fair shares of the incident, approval, webhook and proposal caps; signal times; incident close retries; one-pass runbook fill; OIDC skew, relays, channels, legacy repair, advice; BEAM probe before-Welcome, byte bounds, interim headers; CLI --full)
+- `2de4a03d3a` heal_protocol wire check tests: unpacked repeated scalars and bytes, their wrong wire types, and shares over a body that isn't protobuf (coverage back over the threshold)
+- `cf10c04e71` OTLP protobuf test: each test starts with a full log budget, so lines it asserts aren't dropped after earlier tests' warnings
+
+**sdk-go**
+
+- `e2e6c6733f` End each link session after at most an hour so the healer's certificate is checked again
+- `a603701752` Drop the oldest signal of the busiest fingerprint when the buffer is full
+- `62c5b51891` Bound the heartbeat interval a healer's Welcome sets to 60 s
+- `25f589f3b7` Count the healer's messages per minute across sessions
+- `bca187141f` Start the backoff over only after a session stayed up MaxBackoff
+- `638a0c7bdf` Don't roll back a late remedy over a step applied while it overran
+- `57b86afd3d` Read at most 32 fields of an unverified payload to label its refusal
+- `0aa2910042` Never resume a TLS session on the link
+
+**sdk-py**
+
+- `5e5267e419` Start the reconnect backoff over only after a session up max_backoff
+- `0916e928ae` Count the healer's messages and HTTP/2 frames per minute across sessions
+- `bc87bba652` Bound the healer's heartbeat interval and drop a session's connection
+- `ebb77fb722` End a session after an hour so the healer's certificate is checked again
+- `ca892cde1e` Don't roll back a late overrun over a step applied after it started
+- `d38e19d33f` Read at most 32 fields of an unverified step to label its refusal
+- `c91e55307e` When the buffer is full, drop from the fingerprint with the most signals
+- `da795ab76a` End an aged session at the latest a tenth of its age later
+
+**sdk-rs**
+
+- `8fdfe47f4c` Replace NUL in a failed step's detail, as in signals
+- `e1009436ce` Read at most 32 fields of an unverified step to label its refusal
+- `8121f3f82e` Take the heartbeat interval from Welcome as at most 60 s
+- `e4ddd87b6d` Never resume a TLS session, so every reconnect checks the CRL
+- `094a71ffff` Count the healer's messages per minute across sessions
+- `328f571178` Don't roll back a late apply over a newer one
+- `d5e37155f4` Drop from the noisiest fingerprint when the signal buffer is full
+- `824c2bc919` End each link session after at most an hour
+- `87f9d1d905` Document the reconnect backoff rule in the README
+- `76cb17e0dd` End a session past its age after a grace, whatever is in flight
