@@ -31,9 +31,10 @@ nothing. Only then is the code pushed.
 | 17 | 12 Dec 2026 | app `9497598`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | 66 findings (1 high), 6 primitives; all fixed |
 | 18 | 12 Dec 2026 | app `e4fb931`, sdk-go `cf2c85b`, sdk-py `012a245`, sdk-rs `acc5f45` | 58 findings (no high), 5 primitives; all fixed or narrowed |
 | 19 | 12 Dec 2026 | app `f417c11`, sdk-go `b635a43`, sdk-py `1a49086`, sdk-rs `bc1da8b` | 37 findings (no high), 6 primitives; all fixed or narrowed |
-| 20 | 13 Dec 2026 | app `7aeaa82`, sdk-go `43255e0`, sdk-py `26c4d92`, sdk-rs `920b6bf` | 41 findings (5 medium, no high), 3 primitives; all fixed or narrowed |
-| 21 | 13 Dec 2026 | app `81a0961`, sdk-go `43da2c0`, sdk-py `c411a39`, sdk-rs `0ffcd0d` | 36 findings (9 medium, no high), 5 primitives; all fixed or narrowed |
-| 22 | 13 Dec 2026 | app `cf10c04`, sdk-go `0aa2910`, sdk-py `da795ab`, sdk-rs `76cb17e` | 32 findings (7 medium, no high), 3 primitives; all fixed or narrowed |
+| 20 | 12 Dec 2026 | app `7aeaa82`, sdk-go `43255e0`, sdk-py `26c4d92`, sdk-rs `920b6bf` | 41 findings (5 medium, no high), 3 primitives; all fixed or narrowed |
+| 21 | 12 Dec 2026 | app `81a0961`, sdk-go `43da2c0`, sdk-py `c411a39`, sdk-rs `0ffcd0d` | 36 findings (9 medium, no high), 5 primitives; all fixed or narrowed |
+| 22 | 12 Dec 2026 | app `cf10c04`, sdk-go `0aa2910`, sdk-py `da795ab`, sdk-rs `76cb17e` | 32 findings (7 medium, no high), 3 primitives; all fixed or narrowed |
+| 23 | 12 Dec 2026 | app `29a6e06`, sdk-go `5505976`, sdk-py `15a151e`, sdk-rs `c586612` | 26 findings (5 medium, no high), 4 primitives; all fixed or narrowed. No Go findings |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -625,6 +626,35 @@ heal-k8s flags `--max-pods` and `--networkpolicy-ends-established`; a stored
 contract runbook naming a namespace must be retired before the healer
 starts; migrations add a runbooks constraint and repair moved OIDC links.
 
+## Run 23: after the run 22 fixes
+
+**What was audited.** The same scope with the run 22 fixes in place. The
+reviewers confirmed 20 findings in app (3 medium) with 3 primitives, 2
+medium in Python, 4 low in Rust with 1 primitive, and none in Go. Run 23's
+#4, #8 and #16 were fixed with the run 22 follow-up above.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Shares between senders | Closed-incident bounds evicted other senders' incidents; proposals had no bound per sender across patients | Incidents record their opener, and eviction starts with the senders that opened the most; `proposals_per_principal` (100), shared fairly |
+| Signal floods | Crash signals and telemetry rules had no limit per source; heal-k8s budgets did not scale with patients | A BEAM probe takes at most `fingerprint_limit` signals of one fingerprint per `fingerprint_window_ms` and sheds the most frequent first; heal-k8s gives each patient min(20, 200/n) a second |
+| Approvals | Forged JWTs could drain an approver's proof bucket; long OIDC identities were never recognised as signed in; a stale cache load could revive a retired runbook | Failed proofs charged per identity and address; with the buckets empty a token is still checked a few at a time, so a valid one gets through; long keys looked up hashed; a generation counter and a database check before a learned runbook runs |
+| Healing and contracts | One bad patient name stopped every contract watch round; a patient's own slow treatment held off the operator probe | The bad patient is skipped; only outside executors exclude each other |
+| Ingest and probe link | WireCheck's first pass had no totals; one probe could use the shared stream log budget; vital size was checked on the stored number | The first pass stops at 4 times the totals; stream log lines budgeted per peer; vital size measured on the text |
+| Probes | Histogram lists cut their last bucket; a disconnect left a second reconnect chain; an event vital detached on a raising `error` function; a rollback could drop the patient label | Cuts at 65; one reconnect timer; the vital stays attached; such templates are refused |
+| SDKs | Python: SETTINGS floods and GOAWAY bypassing the abort. Rust: results lost on a session cut, long flushes ending a live session, a far-past time panicking. All: an older overrun step rolled back under a newer one | Frames counted from headers; every transport aborted at session end; results held until sent; one batch per turn; time clamped; overruns and healer rollbacks count as changes in all three. Go also caps header lists at 64 KiB and ignores DNS service config |
+
+Narrowed: #15 (clients behind one local proxy share an address's 32
+connections) is documented, since any finite share can be filled by one
+client; a proxy in front of the approvals API must limit connections per
+client. The healer's own contract sender is exempt from the proposal cap.
+
+Changes for operators: new keys `proposals_per_principal`,
+`unproven_checks_at_once`, `unproven_checks_wait_ms`,
+`stream_log_lines_per_second`, `stream_log_lines_burst`, and the BEAM
+probe's `fingerprint_limit` and `fingerprint_window_ms`; `data_max_entries`
+is 65; a migration adds `incidents.opener` (older incidents count as one
+sender).
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -641,6 +671,7 @@ starts; migrations add a runbooks constraint and repair moved OIDC links.
 | 20 | 41 (5 medium), 3 primitives |
 | 21 | 36 (9 medium), 5 primitives |
 | 22 | 32 (7 medium), 3 primitives |
+| 23 | 26 (5 medium), 4 primitives |
 
 ## Facts for the operator
 
@@ -1321,3 +1352,59 @@ characters.
 - `5b2fb2684c` Stop rolling back undelivered steps once a newer one of them stays
 - `a4e9d4a501` When the buffer is full, drop from the kind and source with the most signals first
 - `c58661254b` Send no new batch while max_pending batches wait for an ack
+
+### Run 23
+
+**app**
+
+- `4908d87d46` heal-k8s watch: the pod cache holds at most --max-pods pods (default 1000) per patient and namespace, and per namespace for unconfigured patients; a pod past its share is not cached, its first refusal per share is logged
+- `bd8cb0ac04` heal-k8s isolate_workload: --networkpolicy-ends-established says the network plugin ends established connections; an applied isolation then says new and established connections are cut, and warns only without it
+- `ea08ca0eb0` dev certs.sh: umask 077, so the dev CA key and every other key are created owner-only (the CA key had no chmod)
+- `48f9526457` Throttle: known?/2 normalises its key like take/5, so approvers whose issuer|subject is over 255 bytes are recognised as signed in and keep their own proof bucket
+- `21ab2acd3d` contract watch: a patient whose breach signal fails (a name Signal.new refuses) is skipped and the cursor moves past it, so it no longer aborts every round for all patients
+- `fd91e629c6` heal_probe collector: each fingerprint adds at most 10 signals a second and a full buffer sheds the most frequent fingerprint first, so a crash or telemetry flood of one problem can't push out the patient's other signals
+- `260b391417` contract watch: besides the 8 newest senders, 8 more of a patient's senders are evaluated alone in turn each round, so many senders' newer healthy readings can't hide an older sender's breach for good
+- `4d37b613ee` heal_probe vitals: an event's error function runs before the counters and an exit or throw is caught, so it no longer detaches the vital for good or counts a failed check as a success
+- `075080a3b9` health: vital readings' size guard measures the text form, not jsonb's packed numerics, so short numbers such as 1e308 that print as hundreds of digits are no reading and the 4 KiB bound holds
+- `6137441e2d` approvals API: failed OIDC proofs are charged per claimed identity and address, and past the proof buckets a valid token is still checked a few at a time, so forged tokens can't lock approvers out of deny and the kill switch
+- `3accec63d1` HTTP listener doc: behind a proxy or tunnel all clients share one address's connections, so the proxy must limit connections per client and buffer requests
+- `60b1744024` heal_probe link: a disconnect clears the incomplete-message tracker, the check needs a live connection, and the link keeps one tagged reconnect timer that a retry replaces, so a peer can't start a second reconnect chain past the backoff
+- `a0d65116fa` learning library: a cache load that overlaps a retire or demotion is never read (generation counter), and commit's last check reads a learned runbook's state from the database, so a withdrawn runbook can't run without approval from a stale cache
+- `1570454495` heal_probe queries: supervision_tree cuts child ids by bytes and bounds the whole answer at about 128 KiB (marked truncated), so a tree of ids heavy with combining marks can't pass the healer's message limit
+- `9a393e41ef` heal-k8s link: each patient's signal budget is min(20/s, 200/s over the patients) with its burst scaled the same way, so more than ten flooding patients can't use up the healer's budget for the operator's other patients
+- `c48c7fc5ab` heal-k8s rollback_rollout: a rollback or its undo never puts back a template without the patient label the current pods carry or on the host network, so it can't take an isolated deployment's pods out of its isolation policy
+- `259a0c177d` healing: a treatment run by the patient's own app no longer holds off another executor's (evaluate, commit, operator proposals, approval recheck), so a compromised app can't delay its own isolation or rollback by answering slowly
+- `676d0c9bce` healer ingest: an Alertmanager notification is split by each alert's heals_patient: each alert is checked and decoded on its own, refused for a patient the token may not name, and the alerts kept share their values by patient (FairShare); the content type is checked before the body is read, which is marked read only once it is all in
+- `1ce249f51e` approvals: a relayed approval counts only while its webhook is still loaded, with a callback secret and patients that cover the request's patient
+- `8c89b4d043` approvals migration: an OIDC link moved to another approver gets not_before from its earlier approver's revoke or disable while it held the link
+- `2f261deb6b` heal_probe Clean and healer Triage: list and map cut at 65 entries, so a histogram with the permitted 64 bounds keeps its last bucket and percentile rules see tail latency
+- `1ebc0895d2` heal_protocol WireCheck: shared walks stop at 4 times the totals, note needs as counts per group and skip empty slices, so a few KB of gzip can't make the healer build millions of heap entries
+- `2ae06345b3` healer probe link: stream log lines are charged per peer (certificate, else address) with a cap on all peers behind it, and dropped lines are counted, so one probe can't hide other patients' refusals and closures
+- `3346008107` healer shares per sender: closed-incident bounds level by the incident's opener (stored now) and spare incidents with another sender's signals, and proposals are capped per charged principal across patients (proposals_per_principal), so one sender can't evict others' evidence or make up patient names for proposal room
+- `074649dabf` contract watch and learning library tests: a patient whose evaluation fails is skipped and logged, and a runbook state the database can't give is none; reporters take no special case for a patient without rules (coverage back over the threshold)
+- `eb22ca294a` README: round 23 fixes (proxy duty for shared connections; 65 entries per list; closed-incident bounds by opener; OIDC proofs per identity and address with checks a few at a time; proposals per principal; patient-run treatments do not hold off other executors; learned runbook state from the database; contract watch rotation, skipped patients and vital text bounds; stream log budgets per peer; WireCheck share ceiling; BEAM probe fingerprint limit, vitals error functions, one reconnect timer, supervision_tree bytes; heal-k8s budgets by patient count and isolable rollbacks)
+- `3c38d52e6f` healer ingest: Alertmanager alerts left out past a patient's share are logged per patient only for a token that lists its patients; a token for any patient gets one line per notification
+- `e5710d6ad0` runbooks: a database contract runbook that names a namespace is refused when stored (promote, and a constraint on rows not retired); one stored before stops the healer at start, naming it, until it is retired
+- `75b13d72ea` dev scripts: healer.sh and ask.sh find a heals_dev database whose intent log was chained with the old published key, and drop and make it again with a one-line notice
+- `3da8598518` approvals API: an OIDC token past its address's limit that claims an identity an active OIDC link names gets that identity's own proof bucket, also before its first sign-in since the start (ActiveTokens holds the linked subjects)
+- `ce50e8695b` README: shared Alertmanager split by heals_patient (no group_by needed), stored contract runbooks refused, OIDC linked approvers' proof buckets, isolation setting, dev database with the old intent-log key
+- `d217060c71` healer ingest: Alertmanager left-out lines in a helper of their own (credo)
+- `91a2d3a3e9` healer ingest: one Alertmanager alert may hold up to the notification's 50,000-value share; split tests for the walker, refusals and the shared part past 1000 names
+- `3ae3fd91ff` mtls test: the stalled handshake closed at once is the oldest the healer accepted, whichever connect that was
+
+**sdk-go**
+
+- `a759f18570` Count overruns and healer rollbacks as changes before a local rollback
+- `af165bbdee` Bound the healer's headers and ignore DNS service config
+
+**sdk-py**
+
+- `50b00a3016` Bound SETTINGS frames before h2 parses them; abort transports grpclib closed
+- `4abfb6bc52` Count overruns and healer rollbacks as changes before a local rollback
+
+**sdk-rs**
+
+- `28aa0b86b3` Hand on a result cut off mid-send; send backlogs a batch per turn
+- `7f94629568` Count overruns and healer rollbacks as changes before a local rollback
+- `ff7e83f484` Don't convert a signal time 2^63 s or more before the epoch
+- `d4e6766d7b` Shut a session's sockets down when it ends
