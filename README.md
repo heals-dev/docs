@@ -37,6 +37,7 @@ workspace folder (ADR-0009).
 | [20-playground.md](20-playground.md) | The polyglot playground: a shop in Go, Python, Rust and Elixir on kind; faults cascade, heals treats the root cause |
 | [21-health-contracts.md](21-health-contracts.md) | Health contracts: per-service rules for "good" (latency, error rate, vitals, heartbeats), the operator reference |
 | [22-trust-and-evidence.md](22-trust-and-evidence.md) | Design: who decides, on what evidence, where a fix is applied; grants, dry run, canary, rehearsal |
+| [23-security-response.md](23-security-response.md) | Design: response rather than detection; detectors heals listens to; the resilience lab |
 | [adr/0014-trust-and-evidence.md](adr/0014-trust-and-evidence.md) | Trust and evidence as one model (proposed) |
 | [adr/](adr/) | Architecture Decision Records |
 | [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact. Update it when docs change. |

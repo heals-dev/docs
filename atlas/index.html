@@ -419,6 +419,22 @@ end</pre></div></div>
   <p>Narrowed and still open: opening a new incident takes one global lock; the step signature has no context string, a protocol change for a later revision.</p>
 </div></section>
 
+<section id="resilience" class="band"><div class="wrap">
+  <h2>Response, not detection: your detectors detect, heals contains, restores known-good and leaves proof</h2>
+  <div class="two">
+    <div><div class="scroll"><table class="stack"><thead><tr><th>Detector</th><th>Sees</th></tr></thead><tbody><tr><td data-l="Detector">Falco, Tetragon</td><td data-l="Sees">Runtime events in containers</td></tr><tr><td data-l="Detector">Cilium with Hubble</td><td data-l="Sees">Network flows, new and denied outbound connections</td></tr><tr><td data-l="Detector">AIDE, auditd</td><td data-l="Sees">File and config changes on hosts</td></tr><tr><td data-l="Detector">Trivy, cosign</td><td data-l="Sees">Vulnerable or unsigned images</td></tr><tr><td data-l="Detector">Kyverno</td><td data-l="Sees">Policy violations at deploy time</td></tr></tbody></table></div>
+    <p class="foot">They reach heals through the OTLP and Alertmanager ingest it already has.</p></div>
+    <div><h3>What heals adds</h3><ul class="tight">
+      <li><b>Security class by rule:</b> never healed without approval, security notified, auto-heal frozen on the patient</li>
+      <li><b>Known-good means signed:</b> rollbacks only to a recorded, signed image digest</li>
+      <li><b>Evidence before action:</b> spec, digest, logs and network state captured first</li>
+      <li><b>Containment:</b> isolate (NetworkPolicy or CiliumNetworkPolicy), quarantine a pod, deny egress, then restore</li>
+      <li><b>Later:</b> deploy correlation, data restore (Velero, point-in-time recovery)</li></ul></div>
+  </div>
+  <h3 style="margin-top:28px">Resilience tests</h3>
+  <p>A sandbox lab with deliberately weak training apps (Juice Shop, DVWA), the polyglot shop, the detectors above and an attacker machine; stage 1 is three VMs on single-node k3s. Each run is marked <b>tests today</b> (load, poison message, abusing heals), <b>partly today</b> (web attack, movement inside) or <b>measures a gap</b> (config tampering, ransomware-style damage, poisoned dependency, tampered image, AI red team). Every run leaves a standalone report with its raw data. Design: <code>23-security-response.md</code>.</p>
+</div></section>
+
 <section id="agents" class="band"><div class="wrap">
   <h2>Agents propose; a deterministic executor acts</h2>
   <div class="two">
@@ -512,6 +528,7 @@ end</pre></div></div>
   </ul></div>
   <div id="changelog"><h2>Changelog</h2>
   <ul class="tight">
+    <li><b>12 Dec 2026:</b> security response: response rather than detection, the detectors heals listens to, and the resilience lab</li>
     <li><b>12 Dec 2026:</b> installation plan for the release: one quick start and one checked path per setup</li>
     <li><b>12 Dec 2026:</b> security audits runs 21 to 23: one fair-share rule for shared caps, approvers safe from forged-token lockout, a shared Alertmanager without <code>group_by</code>, bounded heal-k8s caches, hard session deadlines in the SDKs; run 24 under way</li>
     <li><b>12 Dec 2026:</b> security audits runs 16 to 20: limits per patient, executor and sender; bounded listeners; signal retention; containment kept until a person lifts it; unknown step outcomes freeze; <code>heals.dev/no-rollback</code>; CRL checks in the SDKs</li>
