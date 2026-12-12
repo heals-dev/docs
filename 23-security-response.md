@@ -25,6 +25,18 @@ leaves proof.
 Ingest for OTLP and Alertmanager is built; each tool needs only a mapping to
 signals.
 
+## Examples
+
+| Detector | Example | heals |
+|---|---|---|
+| Falco, Tetragon | A shell opens inside the payments pod | Security class: ask for approval, capture evidence, quarantine the pod out of its service |
+| Cilium with Hubble | checkout starts calling an address it never called before | Ask for approval, then deny its egress with a CiliumNetworkPolicy; keep the pod for forensics |
+| AIDE, auditd | nginx.conf on the edge changes with no change record | Restore the known-good config and verify its hash (drift pack) |
+| Trivy, cosign | checkout is running an image digest nobody signed | Refuse to heal onto it; propose rollback to the last signed digest |
+| Kyverno | A deployment with privileged: true gets in while the policy is in audit mode | Flag it and propose rolling back to the previous revision |
+
+Each becomes a recipe in the `cookbooks` repository.
+
 ## What heals does with them
 
 First, small and in the current design:
