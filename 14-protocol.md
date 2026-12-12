@@ -56,7 +56,9 @@ probe ◄►Heartbeat──────────► healer        every 15 s;
 - `patient`, `source` and `subject` may not contain the byte `0x1F`: a signal
   with one is invalid. Two different problems could otherwise join into the
   same input (source `a␟b` with subject `c`, and source `a` with subject
-  `b␟c`) and share a fingerprint.
+  `b␟c`) and share a fingerprint. The BEAM probe replaces control characters in a
+  child id or supervisor name (U+FFFD) before it makes a signal, and counts
+  a signal it can't make as dropped.
 
 **TreatmentRequest**: a `SignedEnvelope` around a `TreatmentStep`
 - envelope: `payload` (the serialized step), `key_id`, `signature`, `algorithm`
@@ -157,7 +159,7 @@ A 1.1 healer leaves `protocol_version` empty: the probe then sends
 | `vm` | none | OTP release, uptime, process/port/atom counts and limits, memory |
 | `top_processes` | `by`: `memory`, `message_queue_len` or `reductions`; `limit` 1-50 | the top processes |
 | `process_info` | `name`: a registered name | counters for that process |
-| `supervision_tree` | `supervisor`: a registered name; `depth` 1-4 | its children, nested: at most 100 a supervisor and 1000 in all, ids cut to 200 characters, `"truncated": true` when some were left out |
+| `supervision_tree` | `supervisor`: a registered name; `depth` 1-4 | its children, nested: at most 100 a supervisor and 1000 in all, ids cut to 200 characters, `"truncated": true` when some were left out; for a supervisor of more than 1000 children only its counts (`specs`, `active`, `supervisors`, `workers`) |
 
 Never returned: process state, messages or the process dictionary. Names are
 matched against existing atoms only. At most 4 queries run at once, each with

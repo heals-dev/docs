@@ -29,14 +29,14 @@ healer (`Healer.Healing.decide/1`):
 
 | Rule | How |
 |---|---|
-| **Exact steps** | A request is bound to a SHA-384 hash of the treatment id, patient, executor, level and steps (remedy, params, reversibility), keys sorted. An approval names the hash it was shown; another hash is refused (`stale_steps`). If the treatment's steps no longer match, or its runbook now gives another plan (edited or retired), the request is **void** and the treatment never runs |
-| **Distinct people** | `required` approvals from distinct approvers, each with the `approve` role for the patient. Nobody counts twice; the proposer can't approve their own proposal |
-| **Deny** | Any approver with a role for the patient may deny, with a reason. One denial ends the request; the treatment never runs |
+| **Exact steps** | A request is bound to a SHA-384 hash of the treatment id, patient, executor, level and steps (remedy, params, reversibility), keys sorted. An approval names the hash it was shown; another hash is refused (`stale_steps`). If the treatment's steps no longer match, or its runbook now gives another plan (edited or retired), the request is **void** and the treatment never runs. The runbook is filled again for the namespace the treatment was planned for, so a signal from another namespace doesn't void it |
+| **Distinct people** | `required` approvals from distinct approvers, each with the `approve` role for the patient. Nobody counts twice; the proposer can't approve their own proposal. An approval counts only while the credential it was given with is unrevoked and was given after the approver's and the credential's last revocation, so a stolen token's approval stops counting when the token is replaced or the approver revoked |
+| **Deny** | Any approver with a role for the patient may deny, with a reason, also after approving it themselves. One denial ends the request; the treatment never runs |
 | **Relayed answers** | An answer relayed by an integration (a webhook callback) counts, but a request needing two or more approvals needs at least one from someone signed in to the healer itself (API token or IEx) |
 | **Nobody answered** | A request past its expiry is `expired` and its treatment never runs. **Nothing ever applies because nobody answered.** A still-degraded patient gets a fresh proposal with fresh evidence, after the cooldown, within budgets |
 | **Gate again** | The approval that completes a request re-runs the gate's checks (busy, frozen, budgets, verdict, the probe still offering the steps). If they refuse, nothing is recorded and the request stays pending |
 | **Audited first** | Every request, answer and state change is an intent log entry written before it takes effect: `approval_requested`, `approval` (one yes: who, channel, steps hash, reason), `approved` (all approvers), `approval_denied`, `approval_expired`, `approval_void` |
-| **Bounded** | 20 pending requests per patient and executor, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen. Per executor, so a patient's own app can't fill the room that the operator probe's treatments of it need |
+| **Bounded** | 20 pending requests per patient and executor, 1000 in all; past that a treatment that needs people is denied `approval_queue_full`, never left waiting unseen. Per executor, so a patient's own app can't fill the room that the operator probe's treatments of it need, and a person's proposals have their own room |
 
 States: `pending` → `approved` | `denied` | `expired` | `void`. The
 treatment's own state follows: `approved` (then it runs), or `denied`,
@@ -73,6 +73,9 @@ An approver (`Healer.Approvals.Approvers`) has an id (`alice`,
   healer stores only a PBKDF2-HMAC-SHA-384 hash (16-byte salt, 210,000
   iterations) and compares in constant time. A token is printed once; a new
   one revokes the old; revoking or disabling works on the next request.
+  `revoke` and `disable` record the time, and `save` and `oidc` keep it:
+  approvals given before it don't count, and OIDC tokens issued at or
+  before it are refused, also after the approver is restored or relinked.
 
 ```sh
 mix healer.approvers add alice --by root --name "Alice" --role 'checkout/*=approve' --role '*=deny'
@@ -169,7 +172,8 @@ gives roles by itself. `map_by` (default `[:subject]`), tried in order:
 
 - `:subject`: an explicit link from issuer and `sub` to an approver,
   stored as a credential (`method: "oidc"`, `subject: "<issuer>|<sub>"`,
-  at most 255 bytes). One identity belongs to one approver.
+  at most 255 bytes; a `sub` is UTF-8 with no control characters). One
+  identity belongs to one approver.
   ```sh
   mix healer.approvers oidc alice --by root --issuer https://idp.example.com/realms/ops --subject 248289761001
   ```
@@ -324,12 +328,16 @@ A separate listener (`config :healer, :approvals_api`, default
   Without TLS it only starts on loopback.
 - **Limits**: a token bucket per remote address (10/s, burst 30) before
   anything is read, one per token (5/s, burst 20) and per webhook; wrong
-  tokens are counted per address and past 10 a minute get `429`. When an
-  address's bucket is empty, a request with a credential still gets a
-  chance: a personal token, or an OIDC token whose issuer is configured and
-  whose subject names an approver, spends that credential's own bucket and
-  is then verified in full; a callback for a configured webhook is let in
-  only if its signature holds. So clients without a credential behind the
+  tokens are counted per address and past 10 a minute get `429`. An IPv6
+  address counts by its /64 for all of these. When an address's bucket is
+  empty, a request with a credential still gets a chance, once the
+  credential is shown to be real: an OIDC token whose signature verifies
+  against keys the healer already holds (none are fetched on this path),
+  charged to its own issuer and subject; a personal token that has signed
+  in since the healer started, or else one found within the address's
+  lookup bucket (`fallback_lookups_per_second` 2, burst 10); a callback for
+  a configured webhook only if its signature holds. Each then spends its
+  own bucket and is verified in full. So clients without a credential behind the
   same proxy or NAT can't lock approvers out. Bodies at most 16 KiB of JSON,
   and the body must arrive within `request_timeout_ms` (30 s) or the request
   gets `408`. At most 32 connections from one address (an IPv6 /64), at most
@@ -365,6 +373,11 @@ read from a file or the environment, never argv, and a token file others can
 read gets a warning. `approve` fetches the request, prints the steps and
 their hash, and approves that hash; `--steps-hash` approves only if the
 request still has the hash you saw. `--json` prints the API's answers.
+Text that a probe, a sender or another approver chose (kind, source,
+subject, reasons, advice) is printed quoted and cut short (64 characters,
+reasons and advice 160); characters that print as nothing are shown as
+`<U+XXXX>` and a run of spaces as `<N spaces>`, so such text can't look
+like rows of the view.
 
 ### Webhooks
 

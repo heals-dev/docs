@@ -104,6 +104,7 @@ error rate is compared with a fraction from 0 to 1. `absent:` takes none.
 | `window_ms` | How far back the rule looks, 1 000 to 900 000 | the healing window (60 s) |
 | `missing` | What a window without readings is: `healthy`, `unknown` or `degraded` | `healthy` |
 | `severity` | Severity of the signal a breach raises: `warning`, `error`, `critical` | `error` |
+| `senders` | The principals whose readings the rule expects, in a runbook's form (`patient`, `probe`, `ingest` or `<kind>:<id>`), at most 8. A window these senders left empty breaches a rule that an empty window breaches (`absent:`, a count that 0 breaches, `missing: degraded`), whoever else reports the vital. A heartbeat sent through an ingest token or an operator probe needs that sender named, for example `["ingest:collector"]` | `[patient]`, the patient's own probe |
 
 `missing: healthy` is the default so that a vital a patient only reports
 under traffic doesn't block every verification. Set `missing: unknown` when
@@ -184,7 +185,10 @@ Without histograms it is the nearest-rank percentile of the values.
   another's breach. Over the patient's own readings and over one sender's
   alone, a rule breached only because its window is empty (`absent:`, a
   count that 0 breaches, `missing: degraded`) doesn't count: that sender may
-  never report the vital, while another's readings are there. The sender
+  never report the vital, while another's readings are there. A rule's own
+  `senders:` (default `[:patient]`, the patient's own probe) are evaluated
+  as a set of their own, and there an empty window does count: another
+  sender's readings of the vital can't fill it. The sender
   sets share the patient's deadline (`patient_timeout_ms`, 15 s), each its
   part of it, so a set slow to evaluate is `unknown` on its own and the
   others' breaches still count.

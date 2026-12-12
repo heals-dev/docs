@@ -30,7 +30,10 @@ doesn't count as a rollback.
    back when the patient looks unhealthy after the settle window: a
    compromised workload could otherwise crash a pod and have its own
    isolation lifted. It is kept as `contained`, with the verdict, and a
-   person lifts it.
+   person lifts it. A rollback never undoes it either: when a later step
+   is refused or fails, the kill switch comes on between steps, or the
+   isolation is answered late, the other steps are undone and the
+   treatment ends `kept` with `containment_kept`.
 8. **Rehearse.** The evals suite runs rollback drills continuously. Every
    remedy's rollback path is exercised in CI and in scheduled game days.
 
