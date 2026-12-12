@@ -30,7 +30,8 @@ nothing. Only then is the code pushed.
 | 16 | 12 Dec 2026 | app `0cca9af` (with approvals, OIDC, health contracts, NetworkPolicy, the playground), SDKs unchanged | 10 findings; all fixed. No SDK findings |
 | 17 | 12 Dec 2026 | app `9497598`, sdk-go `2bba223`, sdk-py `306ca45`, sdk-rs `ab1a194` | 66 findings (1 high), 6 primitives; all fixed |
 | 18 | 12 Dec 2026 | app `e4fb931`, sdk-go `cf2c85b`, sdk-py `012a245`, sdk-rs `acc5f45` | 58 findings (no high), 5 primitives; all fixed or narrowed |
-| 19 | 12 Dec 2026 | after the run 18 fixes | in progress |
+| 19 | 12 Dec 2026 | app `f417c11`, sdk-go `b635a43`, sdk-py `1a49086`, sdk-rs `bc1da8b` | 37 findings (no high), 6 primitives; all fixed or narrowed |
+| 20 | 13 Dec 2026 | after the run 19 fixes | in progress |
 
 Severities are the second check's, which reads each finding again and often
 lowers it. A *primitive* is a real weakness that is not exploitable alone.
@@ -485,6 +486,30 @@ Narrowed, not closed: the incident identity still leaves out the namespace (it
 is part of the protocol fingerprint); the webhook queue cap is per patient;
 there is no per-address connection limit on the HTTP listeners.
 
+## Run 19: after the run 18 fixes
+
+**What was audited.** The same scope with the run 18 fixes in place. The
+reviewers confirmed 28 findings in app, 2 in Go, 2 in Python and 5 in Rust,
+with 6 primitives and no high. The pattern of run 18 continued one level
+down: limits that were now per patient still let one executor or one sender
+of a shared patient affect another, and the network listeners still lacked
+limits per address and per request.
+
+| Theme | What was found | What changed |
+|---|---|---|
+| Gate and healing | The verdict, flapping budget and cooldown mixed readings and treatments of different senders and executors | Each counts only the runbook's senders and executor; a containment step (`isolate_workload`) is kept when the verdict is bad, until a person lifts it |
+| Runbooks | A flooding sender could choose the namespace a runbook acted in | The namespace comes from the runbook's own senders' newest signal |
+| Learning | Report budgets were shared across patients; a report could misread approvals or hide a cut list | Per-patient budgets under a total; approvals and verdicts read from their own entries; truncation is stated |
+| HTTP listeners | No per-address connection limit, no request deadline, answers before the body kept the connection | Per-address limits at accept, request deadlines, bounded keep-alive, HTTP/2 off on these listeners, early answers close the connection |
+| Probe link | Stalled handshakes, unfinished messages and denied or retired certificates could hold resources | Handshake timeout and per-address cap, bounded unfinished messages, denied certificates fail the handshake, retired ones close |
+| Ingest | A shared sender's patients shared one bucket; one oversize OTLP record refused the whole export | A bucket per patient; records past a limit are left out and the rest kept |
+| Probes | The kill switch was read before the last validation; `restart_child` accepted dynamic supervisors | Kill switch and session read again right before apply; dynamic supervisors refused; tree answers bounded |
+| SDKs | Results of steps still running when a session ended could be lost; a rate limit of 0 was raised; batch size ignored framing; signal times out of range | One hand-off after the last step; 0 is honoured; framing counted; out-of-range times are sent as now; the executor clock never moves back |
+
+Narrowed, not closed: the step signature has no context string (a protocol
+change for a later revision); an OIDC approver's own bucket can still be
+drained by someone who knows the subject from a shared address.
+
 ## Summary
 
 | Runs | Findings fixed |
@@ -497,6 +522,7 @@ there is no per-address connection limit on the HTTP listeners.
 | 16 | 10 (Phase 2 round) |
 | 17 | 66 (1 high), 6 primitives |
 | 18 | 58, 5 primitives |
+| 19 | 37, 6 primitives |
 
 ## Facts for the operator
 
@@ -910,3 +936,71 @@ characters.
 - `7da7eac5ea` Log given-up batches after the link's lock is released
 - `b03210d8d5` Charge a reconnect's resend only to the oldest pending batch
 - `bc1da8b9fb` Hold buffered signals and pending batches encoded
+
+### Run 19
+
+**app**
+
+- `e8cac0f48c` heal_probe: read the kill switch and the session again after the run's own validation, right before apply
+- `b3afbae8bb` healer HTTP: answers sent before the body is read close the connection
+- `e51b05297b` heal_probe: restart_child refuses supervisors with dynamic children and the id :undefined
+- `f78ac55f93` healer approvals: the per-patient pending bound is kept per executor
+- `7270be0b85` healer runbooks: a symptom's namespace comes from the runbook's senders' newest signal, whatever other senders flood
+- `54db7e9ab1` heal_probe: bound a supervision_tree answer in all, and mark one cut short
+- `f887391abc` heal_protocol: a key file that isn't JSON is reported by position, never with its contents
+- `2f9ca89b32` healer probe link: a denied certificate fails the handshake; every stream takes its open token; a retired certificate's connections close
+- `b2583ad91a` healer gate: the verdict counts only the readings of the runbook's senders and executor
+- `1cbce48090` heals CLI: show invisible characters by code point instead of passing them through
+- `6789e1c12d` healer approvals: an OIDC sign-in ends with its token, also for a late body
+- `8ce20f7135` heal-k8s: a deployment's isolation is refused while a pod the policy can't isolate still runs
+- `335f138b7e` healer probe link: a certificate's connections are counted again once proven; the newest past its share close
+- `4e870e30bb` healer approvals: OIDC approvers and signed callbacks get past a flooded address
+- `09782b9e53` healer gate: the flapping budget and an incident's cooldown are per executor
+- `b95f071079` healer approvals: a refused final approval is logged once per request, approver and reason
+- `f8905df098` healer learning: the budget for untreated incidents' reports is each patient's own, under a total; an operator's report is outside it
+- `f4a2a4f2af` healer learning: the start-up sweep writes every treated incident's report first, in batches
+- `364e8f50c6` healer learning: a report reads approvals and the verdict from their own entries, and says when its intent list is cut
+- `b1fdba510e` healer: a learned runbook's state is read again before its proposal is recorded
+- `81fe1ea9e5` healer probe link: stalled TLS handshakes end after handshake_timeout_ms; one address has a few unfinished at once
+- `1a6050486c` healer HTTP: connections per address at accept, a deadline for each request, bounded keep-alive
+- `ba4d3b3165` healer executor: a containment step (isolate_workload) is kept whatever the verdict after the settle window
+- `770bf418d2` healer ingest: a bucket per patient below a shared sender's, max_signals after the filter
+- `d4988e8b73` healer contract watch: a sender alone with no readings of a rule's vital is no breach
+- `000db566a4` healer webhooks: a sender's share of a webhook's queue, over all its patients
+- `bbb35b5d81` healer probe link: a sender's unfinished messages are bounded: fewer streams, smaller messages, a deadline
+- `ca5596c92d` healer contract watch: each sender set gets its share of the patient's deadline
+- `9b254a12ef` healer contracts: a reading's fields are fetched only in a shape and size the engine can use
+- `b366e05bbe` healer ingest: an OTLP record past a limit is left out, not the whole export
+- `cae3f410b5` healer repo: the TLS check decides on the options Ecto will connect with
+- `2025c3b66f` healer: credo cleanups for this round's fixes (helpers for nesting and complexity)
+- `d434438472` healer: credo cleanups for this round's HTTP fixes (aliases), steadier watchdog tests
+- `7aeaa82d19` README: this round's fixes (per-executor gate budgets and approvals, containment kept, runbook senders' namespace, untreated report budget, probe link and HTTP listener limits, ingest shares and trimming, heal-k8s deployment isolation)
+
+**sdk-go**
+
+- `ba112d9426` Hand on a lost session's results together, after its running steps
+- `4f26db4d34` Send an out-of-range Signal.At as the time of reporting
+- `31ed7950f7` Drop signal data surely too large before converting it
+- `60356fe660` Count framing in a batch's size limit
+- `43255e0098` Never let the executor's clock move back past a forgotten nonce
+
+**sdk-py**
+
+- `7506307e44` Drop signal data surely too large before converting it
+- `1a155ff797` Decode pending batches one at a time as they go out
+- `6d99a468a4` Hand on a lost session's results together, after its running steps
+- `e7e526ff86` Count framing in a batch's size limit
+- `e9aa648426` Never let the executor's clock move back past a forgotten nonce
+- `bb1daa41a9` A rate limit of 0 refuses every step instead of allowing six a minute
+- `26c4d921cd` Send a signal time a Timestamp can't hold as the time of reporting
+
+**sdk-rs**
+
+- `704a4a89aa` A rate limit of 0 refuses every step instead of allowing one a minute
+- `ff6f287050` Count framing in a batch's size limit
+- `5b7fee8978` Decode pending batches one at a time as they go out
+- `3e46655cf2` Hand on a lost session's results together, after its running steps
+- `1f7129d72b` Never let the executor's clock move back past a forgotten nonce
+- `da56f4d8c2` Drop signal data surely too large before converting it
+- `bb4fd1ef12` Send an out-of-range signal time as the time of reporting
+- `920b6bf11b` Pin setup-protoc to the commit of v3.0.0, not its tag object
