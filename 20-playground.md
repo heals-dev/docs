@@ -131,8 +131,15 @@ orders succeed end to end in flow mode, and prints a TLS check of the healer.
   (`mix run` in `apps/healer`), on 127.0.0.1:17443, with its own database
   (`heals_playground`) in the dev Postgres. Pods reach it as
   `host.docker.internal`, which Docker Desktop forwards to the machine's
-  loopback. The healer serves mutual TLS only, no plaintext. This matters
-  here, because the pods' connections arrive from loopback.
+  loopback. The healer's probe link serves mutual TLS only, and its HTTP
+  ingest gets a random token for each run. This matters here, because the
+  pods' connections arrive from loopback, where Postgres listens too: the
+  dev Postgres has a random password, made on its first start into
+  `tools/dev/keys/postgres.password` (mode 0600), which the scripts, compose
+  and the healer's dev config read (`HEALS_DB_PASSWORD` overrides it). A
+  Postgres volume made before that file keeps its old fixed password, with a
+  warning; `docker compose -f tools/dev/compose.yml down -v` drops it (and the
+  dev databases), and the next dev script starts a fresh one.
 - **Mutual TLS everywhere.** `tools/dev/certs.sh` makes the dev CA and one
   certificate per patient (`spiffe://heals.dev/patient/<name>`) and one for
   heal-k8s (`spiffe://heals.dev/probe/k8s`). The playground also gives the
@@ -150,6 +157,10 @@ orders succeed end to end in flow mode, and prints a TLS check of the healer.
   revision takes the old pod down first, as a one-replica service does.
 - **Runbooks** for the run are in `examples/polyglot-shop/healer/playground.exs`,
   one per root fault, none for dependency symptoms.
+- **Each service listens on `LISTEN_ADDR`** (host:port), by default
+  `127.0.0.1:8080`, because its fault switches take no credentials; the
+  manifests set `:8080` inside the cluster. A service run on its own stays
+  on this machine (`LISTEN_ADDR=127.0.0.1:18091 python main.py`).
 - **The SDKs aren't published.** `up` copies the SDK working trees into a
   staging build context next to the app's sources. The Go service uses a
   `replace` directive and the Rust one a path dependency, both pointing at

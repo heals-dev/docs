@@ -87,7 +87,10 @@ bytes, unique in its contract. Then exactly one of these:
 
 **Aggregations** (`agg:`): `last` (default), `min`, `max`, `avg`, `sum`,
 `count` (of readings), `delta` (last minus first), `increase` (of a counter;
-a drop counts as a reset), `p50`, `p90`, `p95`, `p99`.
+a drop counts as a reset), `p50`, `p90`, `p95`, `p99`. A window with no
+readings is `missing` for `count` too, except for a rule that zero breaches
+(`below:`), which is degraded. `increase` needs a per-interval reading or two
+readings of one cumulative series; one cumulative reading alone is missing.
 
 **Comparison**: one of `above:` (>), `at_least:` (>=), `below:` (<),
 `at_most:` (<=), with a number (at most 10^15). The rule is `degraded` when
@@ -175,6 +178,10 @@ Without histograms it is the nearest-rank percentile of the values.
   kind `vital`, source `contract/<rule>`, the rule's severity, its evidence
   as data, from the principal `healer:contract`, which no probe or ingest
   token can have. While the breach lasts it is raised again every 30 s.
+  Each rule is evaluated over every sender's readings, the patient's own,
+  each runbook's senders, and each of the last 8 senders that reported for
+  the patient on its own, so one sender's healthy readings can't hide
+  another's breach.
 - **Runbooks for a breach** name the rule:
 
   ```elixir

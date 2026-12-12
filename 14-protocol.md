@@ -53,6 +53,10 @@ probe ◄►Heartbeat──────────► healer        every 15 s;
   `patient`, `kind`, `source` and `subject` as strings, joined by the unit
   separator `0x1F`; a missing subject is the empty string. Elixir atoms use
   their string form (`"Elixir.PatientZero.Worker"`).
+- `patient`, `source` and `subject` may not contain the byte `0x1F`: a signal
+  with one is invalid. Two different problems could otherwise join into the
+  same input (source `a␟b` with subject `c`, and source `a` with subject
+  `b␟c`) and share a fingerprint.
 
 **TreatmentRequest**: a `SignedEnvelope` around a `TreatmentStep`
 - envelope: `payload` (the serialized step), `key_id`, `signature`, `algorithm`
@@ -71,7 +75,16 @@ sends one signed step at a time and waits for its result (15 s deadline);
 rollbacks are steps with `ACTION_ROLLBACK`, the `undo_ref` from the applied
 step, and `step_index` 1000 + the original index. The healer accepts a result
 only from a session of the treatment's patient. A result lost to a dropped
-connection counts as no answer, and the treatment rolls back. How it fits
+connection counts as no answer.
+
+A probe that doesn't know a step's outcome sends no result at all: the step
+overran its deadline, or (heal-k8s) its Kubernetes call timed out or lost its
+connection, so it may have taken effect. FAILED would make the healer roll
+back and record the treatment as rolled back while the change stayed. With
+no answer the healer records the step as `unknown`: a late APPLIED from the
+bound session within `late_result_ms` (60 s) is undone, and otherwise the
+treatment ends `interrupted` and the patient is frozen, for that executor,
+until a person looks. How it fits
 together: [16-how-it-works.md](16-how-it-works.md), section 8.
 
 ## What a probe checks before running anything
@@ -127,8 +140,8 @@ A healer that speaks 1.2 says so in `Welcome.protocol_version`. Then:
    first, with the same id and signals. The healer ignores signals it already
    has (by signal id), so a resend never counts twice.
 4. `BatchAck.retry` means a signal failed for a reason that may pass (its
-   incident was briefly unavailable); the probe sends the batch again at its
-   next heartbeat. Signals rejected for good (invalid, another patient's) are
+   incident was briefly unavailable, or the sender was over its signal
+   rate); the probe sends the batch again at its next heartbeat. Signals rejected for good (invalid, another patient's) are
    acknowledged without retry: sending them again can't help.
 5. Unacknowledged batches are bounded (64 by default). Past that the oldest
    is given up and its signals are reported in the next batch's `dropped`.
