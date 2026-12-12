@@ -214,8 +214,8 @@ changelog. Done so far:
 | **Approvals** (`tools/dev/approvals-demo.sh`) | A level 3 reversible treatment listed by `heals approvals` and approved by one person with `heals approve` over TLS; a forward-only one approved by carol through the signed webhook callback and by alice through the CLI, bob (deny only) refused; both kept; the intent log verified (below) |
 | **A heal from a health contract** (`tools/dev/contract-demo.sh`) | Patient zero's payment gateway made slow, nothing crashing: the probe's `payments.charge` vital breached the p95 rule of its contract, the healer raised the breach as an incident, `patient_zero/slow_payments` ran `open_circuit` 8 s after the fault (level 2, auto), and the verification kept it on the contract's evidence: fresh readings, p95 0.95 ms against 250 ms (below) |
 | **The first heal** (`tools/dev/heal-demo.sh`) | Patient zero's crash loop, healed end to end on running processes: proposed (runbook `patient_zero/orders_gave_up`, level 2, auto in `assist`), then `quarantine_message` and `restart_child` signed with ML-DSA-87 and applied in 25 ms; the orders subtree stayed up; kept after the 30 s settle window; the intent log chain verified |
-| **The polyglot playground** (`tools/dev/playground.sh`, kind) | Four services in Go, Python, Rust and Elixir linked to the healer over mutual TLS, each with the principal its certificate proves; all five faults healed with no human and kept after the 30 s settle window: `open_circuit` (Go SDK), `quarantine_message` (Python SDK), `revert_config` (Rust SDK), `quarantine_message` + `restart_child` (BEAM probe), and a bad deploy rolled back by heal-k8s in the cluster. Intent log verified. Cluster, healer and images removed afterwards (below) |
-| **The shop flow: root cause, not symptoms** (`tools/dev/playground.sh`, kind) | Orders flow loadgen → orders → checkout → payments, plus notifications, over HTTP. Each of five faults cascaded: dependency symptoms in the services downstream of the fault, the end-to-end success rate dropping (lowest 73%, for the bad deploy). Exactly one treatment ran each time, on the root service, by its own runbook; it was kept, and the 10 s end-to-end window was back to 100% within 17 s of the fault (10–12 s for the app faults). Every dependency incident closed untreated, with a Scribe report (below) |
+| **The polyglot playground** (`playground.sh`, kind; now in heals-dev/cookbooks) | Four services in Go, Python, Rust and Elixir linked to the healer over mutual TLS, each with the principal its certificate proves; all five faults healed with no human and kept after the 30 s settle window: `open_circuit` (Go SDK), `quarantine_message` (Python SDK), `revert_config` (Rust SDK), `quarantine_message` + `restart_child` (BEAM probe), and a bad deploy rolled back by heal-k8s in the cluster. Intent log verified. Cluster, healer and images removed afterwards (below) |
+| **The shop flow: root cause, not symptoms** (`playground.sh`, kind; now in heals-dev/cookbooks) | Orders flow loadgen → orders → checkout → payments, plus notifications, over HTTP. Each of five faults cascaded: dependency symptoms in the services downstream of the fault, the end-to-end success rate dropping (lowest 73%, for the bad deploy). Exactly one treatment ran each time, on the root service, by its own runbook; it was kept, and the 10 s end-to-end window was back to 100% within 17 s of the fault (10–12 s for the app faults). Every dependency incident closed untreated, with a Scribe report (below) |
 
 ### Learning down the ladder, live
 
@@ -335,7 +335,7 @@ alice$ heals approve d2a52cba-3201-48de-9986-a99804ece74c --reason "poison messa
 The script stopped the healer and the receiver it started and removed its
 temporary secrets; no process was left running.
 ### The polyglot playground, live (independent services)
-`tools/dev/playground.sh` (app commit `263736a`; SDKs at sdk-go `2bba223`,
+`tools/dev/playground.sh` (app commit `263736a`, before the playground moved to heals-dev/cookbooks; SDKs at sdk-go `2bba223`,
 sdk-py `306ca45`, sdk-rs `ab1a194`), run on 12 Dec 2026 on macOS with Docker
 Desktop and kind v0.30.0 (Kubernetes v1.34.0), from `down` and an empty
 database. Details: [20-playground.md](20-playground.md). `up` took 48 s with
@@ -388,7 +388,7 @@ returned `:ok` over the 27 entries. `down` deleted the cluster and the images
 and stopped the healer; the playground database and state directory were
 removed by hand.
 ### The shop flow, live: root cause, not symptoms
-`tools/dev/playground.sh` (app commit `f161ed4`), run on 12 Dec 2026 on kind,
+`tools/dev/playground.sh` (app commit `f161ed4`, before the playground moved to heals-dev/cookbooks), run on 12 Dec 2026 on kind,
 from `down` and an empty database; how the flow and the faults work:
 [20-playground.md](20-playground.md). `up` took 60 s with the image build
 cache warm and ended with every hop in flow mode and orders succeeding end to

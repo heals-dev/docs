@@ -1,10 +1,11 @@
 # 20 — The polyglot playground
 
-A small shop in four languages on a local kind cluster. Orders flow through
+A small shop in four languages on a local kind cluster (or k3s). Orders flow through
 all four services; break one and the failure cascades through the others,
 then heals fixes the service at the root, and only that one. It is the
-end-to-end demo for design partners. Code: `examples/polyglot-shop` and
-`tools/dev/playground.sh` in heals-dev/app. How it was run and what it
+end-to-end demo for design partners. Code: `polyglot-shop/` and
+`playground.sh` in heals-dev/cookbooks (moved there from heals-dev/app on
+12 Dec 2026), next to the recipes built on it. How it was run and what it
 printed: [17-testing.md](17-testing.md).
 
 ## The flow
@@ -98,16 +99,19 @@ the treatment is kept after the 10 s grace and 30 s settle window.
 ## How to run it
 
 Docker Desktop, kind, kubectl, openssl, rsync, python3, and mise with the
-app's Erlang and Elixir. The SDK repositories sit next to the app
-(`../sdk-go`, `../sdk-py`, `../sdk-rs`) or are named with `HEALS_SDK_DIR`.
+app's Erlang and Elixir. app and the SDK repositories sit next to cookbooks
+(`../app`, `../sdk-go`, `../sdk-py`, `../sdk-rs`) or are named with
+`HEALS_APP_DIR` and `HEALS_SDK_DIR`; the healer still runs from app. With
+`CLUSTER=k3s` it uses an existing k3s cluster (a Lima VM on a Mac, see
+cookbooks' `clusters/k3s.md`) instead of kind.
 
 ```sh
-tools/dev/playground.sh up                # several minutes the first time (images); about a minute after
-tools/dev/playground.sh fault poison      # or bad_config, gateway, crash_loop, bad_deploy
-tools/dev/playground.sh watch             # incident and treatment events, end-to-end numbers every 5 s
-tools/dev/playground.sh status            # pods, probe sessions, each service, end-to-end numbers
-tools/dev/playground.sh fault clear       # every fault switch off
-tools/dev/playground.sh down              # delete the cluster, stop the healer
+./playground.sh up                # several minutes the first time (images); about a minute after
+./playground.sh fault poison      # or bad_config, gateway, crash_loop, bad_deploy
+./playground.sh watch             # incident and treatment events, end-to-end numbers every 5 s
+./playground.sh status            # pods, probe sessions, each service, end-to-end numbers
+./playground.sh fault clear       # every fault switch off
+./playground.sh down              # delete the cluster, stop the healer
 ```
 
 `up` is idempotent. It ends when every probe has linked over mutual TLS and
@@ -156,7 +160,7 @@ orders succeed end to end in flow mode, and prints a TLS check of the healer.
   are bound there, one RoleBinding each) and may update Deployments and
   ConfigMaps only there. checkout deploys without surge, so a bad
   revision takes the old pod down first, as a one-replica service does.
-- **Runbooks** for the run are in `examples/polyglot-shop/healer/playground.exs`,
+- **Runbooks** for the run are in cookbooks' `polyglot-shop/healer/playground.exs`,
   one per root fault, none for dependency symptoms.
 - **Each service listens on `LISTEN_ADDR`** (host:port), by default
   `127.0.0.1:8080`, because its fault switches take no credentials; the
