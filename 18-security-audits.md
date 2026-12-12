@@ -643,17 +643,28 @@ medium in Python, 4 low in Rust with 1 primitive, and none in Go. Run 23's
 | Probes | Histogram lists cut their last bucket; a disconnect left a second reconnect chain; an event vital detached on a raising `error` function; a rollback could drop the patient label | Cuts at 65; one reconnect timer; the vital stays attached; such templates are refused |
 | SDKs | Python: SETTINGS floods and GOAWAY bypassing the abort. Rust: results lost on a session cut, long flushes ending a live session, a far-past time panicking. All: an older overrun step rolled back under a newer one | Frames counted from headers; every transport aborted at session end; results held until sent; one batch per turn; time clamped; overruns and healer rollbacks count as changes in all three. Go also caps header lists at 64 KiB and ignores DNS service config |
 
-Narrowed: #15 (clients behind one local proxy share an address's 32
-connections) is documented, since any finite share can be filled by one
-client; a proxy in front of the approvals API must limit connections per
-client. The healer's own contract sender is exempt from the proposal cap.
+Narrowed: the healer's own contract sender is exempt from the proposal
+cap. #15 (clients behind one local proxy share an address's 32
+connections) was first only documented, since any finite share can be
+filled by one client. A follow-up fixes it in code: with `trusted_proxies`
+set, each request from a trusted proxy counts under its client's address
+from the forwarding header (the rightmost that is no trusted proxy), for
+the rate, failed-token and failed-proof buckets and for the client's
+connection share while it is handled; the proxy's own connections are held
+only to `max_connections_per_proxy` and the listener's total. HTTP ingest
+takes the same setting. Without it, or behind a tunnel that writes no
+forwarding header, the proxy must still limit connections per client.
 
 Changes for operators: new keys `proposals_per_principal`,
 `unproven_checks_at_once`, `unproven_checks_wait_ms`,
 `stream_log_lines_per_second`, `stream_log_lines_burst`, and the BEAM
 probe's `fingerprint_limit` and `fingerprint_window_ms`; `data_max_entries`
 is 65; a migration adds `incidents.opener` (older incidents count as one
-sender).
+sender). After the #15 follow-up: new keys `trusted_proxies`,
+`forwarded_header` and `max_connections_per_proxy` for the approvals API
+and HTTP ingest, and `HEALS_APPROVALS_TRUSTED_PROXIES`,
+`HEALS_INGEST_TRUSTED_PROXIES`, `HEALS_APPROVALS_FORWARDED_HEADER`,
+`HEALS_INGEST_FORWARDED_HEADER`; nothing changes unless they are set.
 
 ## Summary
 

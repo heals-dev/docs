@@ -327,6 +327,20 @@ the connection or of the previous answer; a connection serves at most
 before the body was read closes the connection (`Healer.HTTP.Close`), so a
 refused body is never read.
 
+**Behind a proxy.** With `trusted_proxies` set (CIDRs, empty by default;
+`HEALS_APPROVALS_TRUSTED_PROXIES`, `HEALS_INGEST_TRUSTED_PROXIES`), a
+request from a trusted proxy counts under its client's address
+(`Healer.HTTP.Forwarded`): the rightmost address in `forwarded_header`
+(`x-forwarded-for` or `forwarded`) that is no trusted proxy; the header of
+any other peer is never read. That address keys every per-address limit,
+and while the request is handled it holds one of the client's
+`max_connections_per_address` (past them, `429` before the body is read).
+The proxy's own connections are held only to `max_connections_per_proxy`
+(unset by default) and `max_connections`. So one client behind the proxy
+can't hold the others' share. Without `trusted_proxies`, or behind a tunnel
+that writes no forwarding header, every client shares the proxy's address,
+and the proxy must limit connections per client and buffer each request.
+
 ## 3. The probe link (gRPC)
 
 `protocol/heals/v1/probe.proto`, package `heals.v1`, protocol **1.3**. One
@@ -1187,7 +1201,9 @@ Ingest and approvals API listeners: `max_connections` 4,096 and 1,024,
 `max_connections_per_ipv6_prefix` `[{56, 256}, {48, 512}]` and
 `[{56, 64}, {48, 128}]`,
 `read_timeout_ms` 15 s, `max_connections_per_address` 128 and 32,
-`request_timeout_ms` 60 s and 30 s, `max_requests_per_connection` 100.
+`request_timeout_ms` 60 s and 30 s, `max_requests_per_connection` 100,
+`trusted_proxies` `[]`, `forwarded_header` `"x-forwarded-for"`,
+`max_connections_per_proxy` unset.
 
 Approvals (`config :healer, :approvals`): `expiry_ms` 30 min, `required`
 (`reversible: 1, forward_only: 2, level_4: 2`), per-patient-glob `patients`,

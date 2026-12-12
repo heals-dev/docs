@@ -369,8 +369,16 @@ A separate listener (`config :healer, :approvals_api`, default
   and the body must arrive within `request_timeout_ms` (30 s) or the request
   gets `408`. At most 32 connections from one address (an IPv6 /64), at most
   100 requests a connection; an answer sent before the body was read closes
-  the connection. Behind a proxy or tunnel every client shares one
-  address's 32: a proxy that less-trusted clients can reach must limit
+  the connection. Behind a proxy, set `trusted_proxies`
+  (`HEALS_APPROVALS_TRUSTED_PROXIES`, CIDRs of addresses only the proxy
+  connects from): each request then counts under its client's address from
+  the forwarding header (the rightmost that is no trusted proxy), for these
+  buckets and for the client's 32, held while the request is handled; the
+  proxy's own connections are held only to `max_connections_per_proxy` and
+  the listener's total. So one client behind the proxy can't lock
+  approvers out of approve, deny and the kill switch. Without it, or behind
+  a tunnel that writes no forwarding header, every client shares one
+  address's 32: a proxy that less-trusted clients can reach must then limit
   connections per client and buffer each request, or one client can hold
   them all.
 - **Refusals** are a status and a code: `401 unauthorized`, `403 forbidden |
