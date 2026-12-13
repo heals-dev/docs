@@ -1,0 +1,291 @@
+# 24 — Installation
+
+Status: design, 13 Dec 2026. Partly built in heals-dev/app:
+- On branch `install`, not merged yet: the signed release images, `heals init` and `heals doctor`.
+- On branch `deploy`, not run end to end yet: the Compose setup (`deploy/compose`) and a Helm chart skeleton (`deploy/helm/heals`).
+
+The packages, the air-gapped bundle and the Ansible role are design only.
+The roadmap's release section ([06](06-roadmap.md)) set the shape. The
+principle is [ADR-0015](adr/0015-signed-releases.md): nothing is released
+unless it is signed and verifiable.
+
+## Shape
+
+One page, with one recommended way to try heals, then one path per kind of
+setup. The same three steps run through every path:
+
+1. **Verify** what you are about to run: `cosign verify` on the image, or the
+   bundle's signature offline. Then run it by digest, never by tag.
+2. **`heals init`** writes the whole configuration into one folder: a CA,
+   certificates, the step-signing key, the intent log key, ingest tokens,
+   approvers and the healer's environment. Every path consumes that folder
+   unchanged.
+3. **`heals doctor`** checks the running healer. Every path ends with it, and
+   an install isn't done until every line is `pass` (or a `skip` that says
+   why).
+
+A path only decides where the healer and its Postgres run, and how the
+folder from step 2 reaches them.
+
+| Path | For | Status |
+|---|---|---|
+| [Try it](#try-it) | A first look on a laptop | Built: `playground.sh` in heals-dev/cookbooks |
+| [Single host](#single-host-docker-compose) | A small team, one VM | Written: `deploy/compose` |
+| [Kubernetes](#kubernetes-helm) | Clusters | Skeleton: `deploy/helm/heals` |
+| [Air-gapped](#air-gapped-bundle) | No internet | Design |
+| [Packages](#later-packages-and-ansible) | VMs without containers | Later |
+| [Ansible](#later-packages-and-ansible) | Fleets | Later |
+
+## What `heals init` writes
+
+`heals init --out heals` writes one folder. Every subfolder is 0700, and
+every file that holds a secret is 0600, created owner-only before it is
+renamed into place. `--plan` prints what it would create, keep and update
+without writing anything; `--plan --json` prints the same for agents and
+review. A second run in the same folder adds patients, senders and approvers,
+and never overwrites a key.
+
+| Path | Goes to |
+|---|---|
+| `ca/` | Nowhere. The CA key stays with the operator, for later runs of `heals init`. |
+| `healer/` | The healer, read-only at `/etc/heals`: its certificate, `ca.crt`, the ML-DSA-87 step-signing key and `approvers.json` (hashed tokens) |
+| `healer.env` | The healer's environment: listeners with TLS, the intent log key, ingest tokens, `HEALS_APPROVERS_FILE`, `DATABASE_URL` and `HEALS_DB_CA` |
+| `probes/` | The probes: a certificate per patient, heal-k8s's, `ca.crt`, and `healer.pub.json`, the healer's public key that probes pin |
+| `tokens/` | The people and senders they name: one ingest token per sender, one personal token per approver |
+| `operator.env` | The `heals` CLI on the operator's machine: `HEALS_URL`, `HEALS_CA` and `HEALS_TOKEN_FILE` |
+| `heals-init.json` | Stays in the folder: what was asked for, so the next run can extend it |
+
+The healer imports the approvers in `approvers.json` at each start, but only
+those it doesn't have yet. An approver it already has is left as it is, so a
+token revoked since never comes back.
+
+## Verify before you run
+
+Release tags exist only on digests that were signed, attested and verified
+in the release workflow (ADR-0015). To check one yourself:
+
+```sh
+tag=v0.1.0
+id="https://github.com/heals-dev/app/.github/workflows/release-images.yml@refs/tags/$tag"
+issuer=https://token.actions.githubusercontent.com
+cosign verify docker.io/milsiz/heals-healer:$tag \
+  --certificate-identity "$id" --certificate-oidc-issuer "$issuer"
+cosign verify-attestation --type spdxjson docker.io/milsiz/heals-healer:$tag \
+  --certificate-identity "$id" --certificate-oidc-issuer "$issuer"
+cosign verify-attestation --type slsaprovenance1 docker.io/milsiz/heals-healer:$tag \
+  --certificate-identity "$id" --certificate-oidc-issuer "$issuer"
+```
+
+`milsiz/heals-k8s` is checked the same way. The first command prints the
+digest; run that digest (`docker.io/milsiz/heals-healer@sha256:...`), not
+the tag. To accept any release rather than one tag, use
+`--certificate-identity-regexp` on `refs/tags/v`.
+
+On Kubernetes, the cluster can enforce the same check at admission: a
+Kyverno `ImageValidatingPolicy`, or the Sigstore policy-controller, that
+admits `milsiz/heals-*` only with a signature from that workflow identity.
+The chart doesn't install either; the install page shows the policy.
+Air-gapped installs verify a key-based signature instead (below).
+
+## Try it
+
+The polyglot shop on kind or k3s ([20](20-playground.md)), with a healer,
+all from heals-dev/cookbooks:
+
+```sh
+./playground.sh up            # build, cluster, healer, deploy; waits until orders flow
+recipes/bad-deploy/run.sh     # break something, watch heals fix it
+./playground.sh down
+```
+
+The playground makes its own development certificates and runs the healer
+from source. It is for looking, not for production. Today it ends with the
+recipe's own checks. Once the images are published, it will run the
+released images and end with `heals doctor --rpc ... --smoke` like the
+other paths.
+
+## Single host (Docker Compose)
+
+`deploy/compose` holds the healer and Postgres 17, both pinned by digest.
+
+- **Database.** The healer runs in Postgres' network namespace. Postgres
+  listens on 127.0.0.1 only, so the healer reaches it over loopback: the
+  healer refuses plaintext to any other host, and nothing else can reach
+  the database. No database certificate is needed.
+- **Configuration.** `healer.env` is the `env_file`, and `healer/` is
+  mounted read-only at `/etc/heals`. Nothing else from the folder is
+  mounted.
+- **Hardening.** Both containers run as non-root users (10001 and 70), with
+  a read-only root filesystem, no capabilities and `no-new-privileges`.
+  Each has a healthcheck: the healer's is the image's own,
+  `bin/healer rpc 'Healer.Release.health()'`.
+- **Ports.** Only the probe link (7443) and HTTP ingest (7480) are
+  published. The approvals API (7490) is published on 127.0.0.1 only, and
+  only with `compose.operator.yaml`, for the CLI on the host.
+
+```sh
+umask 077; mkdir -p heals && openssl rand -hex 32 > heals/db.password
+heals init --out heals --yes --name healer.example.com --name localhost \
+  --patient checkout --sender alertmanager:checkout --approver alice \
+  --database-url "ecto://heals:$(cat heals/db.password)@127.0.0.1:5432/heals"
+sudo chown -R 10001:10001 heals/healer && sudo chown 70:70 heals/db.password   # Linux
+echo HEALS_HEALER_IMAGE=docker.io/milsiz/heals-healer@sha256:... > .env
+docker compose -f compose.yaml -f compose.operator.yaml up -d
+set -a; . heals/operator.env; set +a; export HEALS_URL=https://localhost:7490
+heals doctor --rpc 'docker compose exec -T healer /app/bin/healer rpc' --smoke --patient checkout
+```
+
+On Linux, the mounted files keep their modes, and only their owner changes
+to the container's user. Docker Desktop maps ownership itself. Upgrades,
+backups, adding a patient and uninstalling are in `deploy/compose/README.md`.
+
+## Kubernetes (Helm)
+
+`deploy/helm/heals` deploys the following:
+
+- **The healer.** A StatefulSet with one replica. Its database is an
+  external Postgres over verified TLS, or, for trials, a bundled one: a
+  native sidecar on loopback with a volume.
+- **heal-k8s.** One Deployment, with the rules of
+  `probes/heal_k8s/deploy/rbac.yaml` as two ClusterRoles. Each patient
+  namespace listed in `healK8s.patients` gets RoleBindings; there is never
+  a ClusterRoleBinding. `remedies: false` binds only the watch role.
+- **Secrets by name.** The chart never makes a Secret and never takes one
+  in values. The operator loads `heals init`'s folder with
+  `kubectl create secret`: the healer's TLS, its keys (signing key and
+  `approvers.json`), `healer.env` as an env Secret, and heal-k8s's TLS.
+  `healer.pub.json` goes into a ConfigMap. The chart lays them out at the
+  paths `healer.env` expects, and sets every path and listen address
+  itself. Optionally, cert-manager makes the two certificates; the
+  signing key, tokens and approvers still come from `heals init`.
+- **Hardening.** NetworkPolicies deny by default: ingest and the approvals
+  API admit no one until values name peers, and heal-k8s may reach only
+  DNS, the healer and the API server. Every container runs as non-root
+  with a read-only root filesystem, no capabilities and RuntimeDefault
+  seccomp; resources are set; the healer mounts no service account token.
+
+The healer's certificate must name its Service, so `heals init` gets
+`--name heals-healer.<ns>.svc` (cert-manager adds those names itself).
+heal-k8s is told exactly which patients it speaks for, through
+`HEALS_MULTI_PATIENT_PROBES=k8s:<patients>` rather than `k8s:*`.
+
+```sh
+helm install heals deploy/helm/heals -n heals -f values.yaml
+kubectl -n heals port-forward svc/heals-healer 7490:7490 &
+heals doctor --rpc 'kubectl -n heals exec -i heals-healer-0 -c healer -- /app/bin/healer rpc' --smoke --patient checkout
+```
+
+The chart itself is released under ADR-0015 as an OCI artifact
+(`oci://docker.io/milsiz/heals-chart`), signed and verified before it is
+tagged. High availability (more than one healer) comes later.
+
+## Air-gapped bundle
+
+There is one tarball per release, `heals-<version>-airgap.tar`. It holds:
+
+- both images as OCI layouts (`oci/`), with their SBOMs and provenance;
+- the `heals` CLI for Linux amd64 and arm64;
+- the Helm chart, the Compose files, and the Postgres image the Compose file
+  pins;
+- `SHA256SUMS`;
+- a key-based cosign signature over `SHA256SUMS` and over each image digest.
+
+The public key is published in three places, so it can be compared before
+the bundle is carried across: on the website, in the docs, and in the
+release notes. Everything is verified offline (`--insecure-ignore-tlog`, or
+a private Rekor):
+
+```sh
+cosign verify-blob --key heals-release.pub --signature SHA256SUMS.sig SHA256SUMS
+sha256sum -c SHA256SUMS
+skopeo copy oci:oci/heals-healer docker://registry.internal/heals-healer   # keeps the digest
+cosign verify --key heals-release.pub --insecure-ignore-tlog=true registry.internal/heals-healer@sha256:...
+```
+
+Then the Compose or Helm path runs against the internal registry
+(`images.*.repository`, `imagePullSecrets`) and ends with `heals doctor`.
+`tools/release/sign-and-sbom.sh` already signs a local registry's copy with
+a key; the bundle builder that packs all of this is not written yet.
+Remedy packs and vulnerability data will ship as signed update bundles the
+same way ([08](08-licensing-and-distribution.md)).
+
+## Later: packages and Ansible
+
+- **Packages.** deb and rpm packages for the current Ubuntu LTS, Debian and
+  RHEL 9 clones, plus a signed tarball for everything else. Each contains
+  the release under `/opt/heals`, a `heals` system user and a systemd unit:
+  - the unit reads `/etc/heals/healer.env` (`heals init --out` there; its
+    `healer.env` is already an `EnvironmentFile`);
+  - it runs with `ProtectSystem=strict`, `NoNewPrivileges` and an empty
+    `CapabilityBoundingSet`.
+
+  Packages are signed (repository metadata and the files themselves), and
+  their checksums are in the release's signed `SHA256SUMS`. Postgres comes
+  from the distribution.
+- **Ansible.** An idempotent role that installs the package or the Compose
+  setup, runs `heals init --plan --json` to show the change, then
+  `heals init --yes`, starts the healer and fails the play unless
+  `heals doctor --json` has no `fail`. Other tools follow if design partners
+  ask for them.
+
+Both end with `heals doctor`, like every other path.
+
+## `heals doctor`
+
+doctor's first checks go through the approvals API, using `operator.env`:
+
+- `/healthz` on the API and on ingest;
+- the healer's certificate: its chain against `HEALS_CA`, its name, the
+  identity `spiffe://heals.dev/healer`, and its expiry;
+- the token signs in, which also shows the database answers;
+- the state of the kill switch.
+
+With `--rpc`, doctor also asks the healer itself through its release
+(`docker compose exec`, `kubectl exec`, or `bin/healer rpc` on the host).
+Distributed Erlang listens only on loopback inside the container, so this
+works only from where the healer runs. These checks cover:
+
+- the intent log's chain, and its head, which you keep elsewhere as
+  `HEALS_INTENT_LOG_ANCHOR`;
+- whether the signing key is loaded;
+- the linked probes;
+- each listener's TLS.
+
+`--smoke` makes one read-only round trip through a linked probe; nothing
+changes. Any `fail` exits non-zero, and `--json` gives the same lines to
+agents.
+
+## Agents use the same tools
+
+The `heals-deploy` skill in heals-dev/skills installs heals the way a person
+does, with the same commands and no side channel:
+
+1. It asks where heals should run and which path fits.
+2. It runs `heals init --plan --json` and shows the plan. Nothing is written
+   until the person approves.
+3. It runs `heals init --yes` with the approved flags. Secrets stay in files
+   at 0600: the skill reads paths, never token values, and never prints a
+   token.
+4. It verifies the images with `cosign verify` and uses the digest it
+   printed. It stops if verification fails.
+5. It follows the chosen path: the Compose README or the chart's.
+6. It runs `heals doctor --json` and reports each line. A `fail` stops the
+   skill, which explains the failure rather than working around it.
+
+`heals-verify` then breaks something on purpose and checks that heals fixed
+it, on the playground or on a patient the person names. Agent and person
+use the same verification, the same plan and the same doctor, so there is
+nothing an agent can install that a person couldn't check the same way.
+Until the paths here are released, the skill follows the app README.
+
+## Open questions
+
+- **Where the CLI comes from.** Is `heals` shipped as a release binary per
+  platform, a Homebrew tap, or an image (`milsiz/heals-cli`) that runs
+  `init` and `doctor` in a container?
+- **A database password from `heals init`.** Should it make one, with
+  `--bundled-db`, so the Compose path needs no `openssl` step?
+- **Kubernetes Secret manifests from `heals init`.** Should it write them
+  directly (`--k8s-secrets <ns>`) instead of a page of `kubectl` commands?
+- **Certificate reload.** Can the healer reload rotated certificates without
+  a restart, or does cert-manager rotation need a restart hook?
