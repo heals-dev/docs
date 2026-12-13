@@ -278,14 +278,25 @@ use the same verification, the same plan and the same doctor, so there is
 nothing an agent can install that a person couldn't check the same way.
 Until the paths here are released, the skill follows the app README.
 
+## Decided (13 Dec 2026)
+
+- **The CLI ships inside the healer image:** `docker run milsiz/heals-healer
+  heals init|doctor`, nothing else to install. A Homebrew formula may follow.
+- **`heals init` makes the database password** (`db/password`, 0600, and the
+  matching `DATABASE_URL`) for the bundled database; `--database-url` and
+  `--db-ca` select an external one.
+- **`heals init --k8s-namespace <ns>` writes the Kubernetes Secrets and
+  ConfigMap** the Helm chart expects into `k8s/`, and adds the in-cluster
+  names to the healer's certificate: `kubectl apply -f heals/k8s/`.
+- **Compose needs no `chown`:** files are Compose secrets with the right owner
+  inside the containers; the healer runs with a read-only root filesystem.
+- **The Helm chart** is published as `oci://docker.io/milsiz/heals-chart`,
+  under the same gate as the images (ADR-0015).
+- **`heals doctor --smoke`** runs a real, harmless heal end to end (a no-op
+  remedy only `doctor` can trigger, at most once per patient every 10
+  minutes) once a probe that offers it is linked.
+
 ## Open questions
 
-- **Where the CLI comes from.** Is `heals` shipped as a release binary per
-  platform, a Homebrew tap, or an image (`milsiz/heals-cli`) that runs
-  `init` and `doctor` in a container?
-- **A database password from `heals init`.** Should it make one, with
-  `--bundled-db`, so the Compose path needs no `openssl` step?
-- **Kubernetes Secret manifests from `heals init`.** Should it write them
-  directly (`--k8s-secrets <ns>`) instead of a page of `kubectl` commands?
-- **Certificate reload.** Can the healer reload rotated certificates without
-  a restart, or does cert-manager rotation need a restart hook?
+- **Certificate reload.** Today rotated certificates need a restart (the
+  chart's `healer.restartToken`); reloading them live is later work.

@@ -49,8 +49,10 @@ First, small and in the current design:
    image digest and checks its signature (cosign) before any rollback or
    restart. It never heals onto an image it can't vouch for.
 3. **Evidence before action.** For security events heals captures the pod
-   spec, image digest, recent logs and network state into the record before
-   it changes anything.
+   spec, image digest and network state into the record before it changes
+   anything. Container logs are included only with heal-k8s
+   `--evidence-logs` (off by default), and then pass a best-effort redaction
+   of obvious secrets, since reports are kept for good.
 
 Next:
 
