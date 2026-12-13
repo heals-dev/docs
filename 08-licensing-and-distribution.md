@@ -37,6 +37,13 @@ Open core: the add-ons are separate, commercial products; the core stays Apache-
 - `SECURITY.md` with a disclosure process from day one. It's a security
   product, so this has to be there.
 
+## Signed releases
+
+Nothing is released unless it is signed and verifiable (ADR-0015): images are
+pushed by digest, signed keyless with Sigstore, given a signed SBOM and SLSA
+provenance, verified in the same job, and only then tagged. Docker Hub:
+`milsiz/heals-healer`, `milsiz/heals-k8s`.
+
 ## Air-gapped distribution
 
 - **Licence**: an offline, signed licence file (e.g. Ed25519 signature over
