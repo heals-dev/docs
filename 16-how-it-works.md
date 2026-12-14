@@ -216,7 +216,8 @@ others theirs.
   may speak for.
 - **Flags.** `--healer`, `--kubeconfig`, `--namespace`, `--tls-cert`,
   `--tls-key`, `--tls-ca`, `--tls-server-name`, `--healer-key`,
-  `--kill-switch`, `--networkpolicy-enforced`, `--isolation-keep-egress`,
+  `--kill-switch`, `--networkpolicy-enforced`, `--networkpolicy-check`,
+  `--networkpolicy-check-timeout`, `--isolation-keep-egress`,
   `-v`. The three TLS files go together: a partial set is a
   startup error, never a silent plaintext link. `--healer-key` takes
   comma-separated public key files of the healer to pin; without them the
@@ -870,7 +871,7 @@ steps.
 
 | Remedy | Level | Reversibility | What it does |
 |---|---|---|---|
-| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision. Refused on a paused deployment, one its controller hasn't synced, or one whose template isn't its current ReplicaSet's, so a change not rolled out yet is never overwritten. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. The rollback and its undo refuse a template without the `heals.dev/patient` label the current pods carry, or newly on the host network, so they can't take an isolated deployment's pods out of its isolation policy. |
+| `rollback_rollout` | 2 | reversible | Returns a deployment to its previous revision, like `kubectl rollout undo`. The undo puts back the template it replaced. Needs a previous revision, rolled out within `rollout_within_minutes` (default 60): a revision run longer is not the deploy's fault. A rollout counts from when its ReplicaSet was made; a template deployed again takes up its old ReplicaSet, so that rollout counts from when it completed (the Progressing condition names it) or, while it hasn't, from its oldest pod. Refused on a paused deployment, one its controller hasn't synced, or one whose template isn't its current ReplicaSet's, so a change not rolled out yet is never overwritten. Refused on a deployment, or a pod template, labelled `heals.dev/no-rollback: "true"`: mark a security fix this way, so a crash a client can provoke never brings back the vulnerable revision without a person. The rollback and its undo refuse a template without the `heals.dev/patient` label the current pods carry, or newly on the host network, so they can't take an isolated deployment's pods out of its isolation policy. |
 | `scale` | 2 | reversible | Sets `replicas` (a whole number, 0 to 50). The undo restores the previous count. |
 | `restart_rollout` | 1 | forward-only | Restarts every pod, like `kubectl rollout restart` (annotation `heals.dev/restartedAt`). |
 | `isolate_workload` | 3 | reversible | Cuts a deployment's or a pod's traffic with a NetworkPolicy, keeping DNS and allowed peers. The undo deletes exactly that policy. Waits for approval in `assist`. |
@@ -925,9 +926,20 @@ All are domain `infra`, blast radius `application`
 - A NetworkPolicy does nothing without a network plugin that enforces it, and
   the API accepts one either way. heal-k8s can't tell, so it refuses every
   isolation unless started with `--networkpolicy-enforced`.
+- The plugin enforces a policy after the API stores it, and on a pod
+  labelled for it only once it has taken the label in. Cilium gives the pod
+  a new identity first: 19 s on an idle k3s, over 30 s on a busy one, while
+  the pod kept calling out. With `--networkpolicy-check=cilium` an isolation
+  waits until each pod it selects has a ready CiliumEndpoint whose identity
+  carries the policy's labels, and only then reports applied. One not
+  enforced within `--networkpolicy-check-timeout` (90 s) is undone and the
+  step fails. The step's deadline grows with the wait (`remedy.Timed`), and
+  the healer waits `containment_step_timeout_ms` (180 s) for containment
+  steps. Without the flag, applied means the policy and label exist.
 - RBAC (`probes/heal_k8s/deploy/rbac.yaml`): `list`, `get`, `create`,
   `delete` on networkpolicies and `get`, `list`, `patch` on pods, bound with a
-  RoleBinding in each patient namespace only. RBAC can't limit delete to
+  RoleBinding in each patient namespace only; with `--networkpolicy-check=cilium`,
+  `get` on ciliumendpoints (cilium.io) too. RBAC can't limit delete to
   heal-k8s's own policies; the UID and id checks do.
 
 **Patient scoping.** Params name the target as `workload: "deployment/<name>"`
