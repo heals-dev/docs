@@ -20,3 +20,4 @@ Format: short context → decision → consequences. Status is one of
 | [0013](0013-approvals.md) | Approvals that reach people: exact steps, named approvers, one channel interface | Accepted |
 | [0014](0014-trust-and-evidence.md) | Trust and evidence as one model: authority, proof, heal mode | Proposed |
 | [0015](0015-signed-releases.md) | Nothing is released unless it is signed and verifiable | Accepted |
+| [0016](0016-signed-policy.md) | The healing policy is a file, signed by the operator | Accepted |

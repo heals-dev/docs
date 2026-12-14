@@ -41,6 +41,7 @@ workspace folder (ADR-0009).
 | [adr/0014-trust-and-evidence.md](adr/0014-trust-and-evidence.md) | Trust and evidence as one model (proposed) |
 | [24-installation.md](24-installation.md) | Design: install paths (try it, Compose, Helm, air-gapped; packages and Ansible later), `heals init`, verifying images, `heals doctor`, agents using the same tools |
 | [adr/0015-signed-releases.md](adr/0015-signed-releases.md) | Nothing is released unless it is signed and verifiable |
+| [adr/0016-signed-policy.md](adr/0016-signed-policy.md) | The healing policy is a file, signed by the operator |
 | [adr/](adr/) | Architecture Decision Records |
 | [atlas/index.html](atlas/index.html) | **Project atlas**: the visual one-page overview, published as an artifact. Update it when docs change. |
 

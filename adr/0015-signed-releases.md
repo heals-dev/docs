@@ -26,8 +26,9 @@ and all of that verifies. In the release workflow, in this order:
 
 Any failure stops the release, so no tag ever points at an unsigned or
 unverifiable image. Images go to Docker Hub as `milsiz/heals-healer` and
-`milsiz/heals-k8s` (public); GHCR may mirror them. Air-gapped bundles carry
-a key-based signature as well, verified offline.
+`milsiz/heals-k8s` (public); GHCR may mirror them. Air-gapped bundles are
+signed keyless the same way (decided 14 Dec, replacing a key-based plan)
+and verified on the connected side before they are carried in.
 
 ## Consequences
 

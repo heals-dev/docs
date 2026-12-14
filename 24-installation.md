@@ -1,10 +1,11 @@
 # 24 — Installation
 
-Status: design, 13 Dec 2026. Partly built in heals-dev/app:
-- On branch `install`, not merged yet: the signed release images, `heals init` and `heals doctor`.
-- On branch `deploy`, not run end to end yet: the Compose setup (`deploy/compose`) and a Helm chart skeleton (`deploy/helm/heals`).
-
-The packages, the air-gapped bundle and the Ansible role are design only.
+Status: built and released in heals-dev/app v0.1.0 (14 Dec 2026): the
+signed release images and chart, `heals init`, `heals doctor`, the Compose
+setup (`deploy/compose`) and the Helm chart (`deploy/helm/heals`), each run
+end to end from the published release. The air-gapped bundle is built
+(`deploy/airgap`, from the next release on). The packages and the Ansible
+role are design only.
 The roadmap's release section ([06](06-roadmap.md)) set the shape. The
 principle is [ADR-0015](adr/0015-signed-releases.md): nothing is released
 unless it is signed and verifiable.
@@ -30,9 +31,9 @@ folder from step 2 reaches them.
 | Path | For | Status |
 |---|---|---|
 | [Try it](#try-it) | A first look on a laptop | Built: `playground.sh` in heals-dev/cookbooks |
-| [Single host](#single-host-docker-compose) | A small team, one VM | Written: `deploy/compose` |
-| [Kubernetes](#kubernetes-helm) | Clusters | Skeleton: `deploy/helm/heals` |
-| [Air-gapped](#air-gapped-bundle) | No internet | Design |
+| [Single host](#single-host-docker-compose) | A small team, one VM | Released: `deploy/compose` |
+| [Kubernetes](#kubernetes-helm) | Clusters | Released: `deploy/helm/heals` |
+| [Air-gapped](#air-gapped-bundle) | No internet | Built: `deploy/airgap` |
 | [Packages](#later-packages-and-ansible) | VMs without containers | Later |
 | [Ansible](#later-packages-and-ansible) | Fleets | Later |
 
@@ -47,8 +48,8 @@ and never overwrites a key.
 
 | Path | Goes to |
 |---|---|
-| `ca/` | Nowhere. The CA key stays with the operator, for later runs of `heals init`. |
-| `healer/` | The healer, read-only at `/etc/heals`: its certificate, `ca.crt`, the ML-DSA-87 step-signing key and `approvers.json` (hashed tokens) |
+| `ca/` | Nowhere. The CA key and the policy key stay with the operator, for later runs of `heals init` and `heals policy sign`. |
+| `healer/` | The healer, read-only at `/etc/heals`: its certificate, `ca.crt`, the ML-DSA-87 step-signing key, `approvers.json` (hashed tokens), and the healing policy: `policy.json`, its signature and the policy public key ([ADR-0016](adr/0016-signed-policy.md)) |
 | `healer.env` | The healer's environment: listeners with TLS, the intent log key, ingest tokens, `HEALS_APPROVERS_FILE`, `DATABASE_URL` and `HEALS_DB_CA` |
 | `probes/` | The probes: a certificate per patient, heal-k8s's, `ca.crt`, and `healer.pub.json`, the healer's public key that probes pin |
 | `tokens/` | The people and senders they name: one ingest token per sender, one personal token per approver |
@@ -181,31 +182,48 @@ tagged. High availability (more than one healer) comes later.
 
 ## Air-gapped bundle
 
-There is one tarball per release, `heals-<version>-airgap.tar`. It holds:
+There is one tarball per release and CPU architecture,
+`heals-<version>-airgap-<arch>.tar` (amd64, arm64), attached to the GitHub
+release with its signature (`.sigstore.json`). One per architecture keeps it
+near 220 MB: the official Postgres index alone spans many platforms. It
+holds:
 
-- both images as OCI layouts (`oci/`), with their SBOMs and provenance;
-- the `heals` CLI for Linux amd64 and arm64;
-- the Helm chart, the Compose files, and the Postgres image the Compose file
-  pins;
-- `SHA256SUMS`;
-- a key-based cosign signature over `SHA256SUMS` and over each image digest.
+- each image for that architecture as an OCI layout (`images/`): the healer
+  (with the `heals` CLI), heal-k8s, patient_zero, and the Postgres image the
+  Compose file and the chart pin;
+- the multi-arch index each came from, byte for byte (`index/`), so the
+  platform image can be traced to the digest that was signed (for Postgres,
+  to the pinned digest);
+- the heals images' signed SBOMs and provenance (`attestations/`);
+- the Helm chart, the Compose files, `DIGESTS` and `SHA256SUMS`.
 
-The public key is published in three places, so it can be compared before
-the bundle is carried across: on the website, in the docs, and in the
-release notes. Everything is verified offline (`--insecure-ignore-tlog`, or
-a private Rekor):
+**Signed keyless, decided 14 Dec.** The bundle is signed like everything
+else: keyless, by the release workflow's identity on the tag, with no
+long-lived key to keep or rotate (this replaces the earlier key-based
+plan). The workflow builds it only from images, attestations and a chart
+that verify, signs the tarball, verifies the signature, and only then
+attaches it. The operator verifies on the connected side, before carrying
+it across, then checks every file inside:
 
 ```sh
-cosign verify-blob --key heals-release.pub --signature SHA256SUMS.sig SHA256SUMS
-sha256sum -c SHA256SUMS
-skopeo copy oci:oci/heals-healer docker://registry.internal/heals-healer   # keeps the digest
-cosign verify --key heals-release.pub --insecure-ignore-tlog=true registry.internal/heals-healer@sha256:...
+cosign verify-blob heals-$v-airgap-amd64.tar --bundle heals-$v-airgap-amd64.tar.sigstore.json \
+  --certificate-identity https://github.com/heals-dev/app/.github/workflows/release-images.yml@refs/tags/$v \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+tar -xf heals-$v-airgap-amd64.tar && cd heals-$v-airgap-amd64 && sha256sum -c SHA256SUMS
+while read -r name src index platform tag; do
+  skopeo copy --preserve-digests "oci:images/$name:$tag" "docker://registry.internal/heals/$name:$tag"
+done < DIGESTS
 ```
 
-Then the Compose or Helm path runs against the internal registry
-(`images.*.repository`, `imagePullSecrets`) and ends with `heals doctor`.
-`tools/release/sign-and-sbom.sh` already signs a local registry's copy with
-a key; the bundle builder that packs all of this is not written yet.
+Inside, `cosign verify-blob --offline` works too, with a Sigstore trust
+root the operator fetched on the connected side, never one from the bundle.
+Then the Compose path (`HEALS_HEALER_IMAGE`, `HEALS_POSTGRES_IMAGE`) or the
+Helm path (`images.*.repository` and `images.*.digest`, `imagePullSecrets`)
+runs from the internal registry, by digest, and ends with `heals doctor`.
+`deploy/airgap/README.md` has the steps; `tools/release/airgap-bundle.sh`
+builds it. To sign a local registry's copy with your own key,
+`tools/release/sign-and-sbom.sh` still does that.
+
 Remedy packs and vulnerability data will ship as signed update bundles the
 same way ([08](08-licensing-and-distribution.md)).
 
