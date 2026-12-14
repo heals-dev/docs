@@ -427,7 +427,7 @@ end</pre></div></div>
       <li><b>Security class by rule:</b> never healed without approval, security notified, auto-heal frozen on the patient</li>
       <li><b>Known-good means signed:</b> rollbacks only to a recorded, signed image digest</li>
       <li><b>Evidence before action:</b> spec, digest, logs and network state captured first</li>
-      <li><b>Containment:</b> isolate (NetworkPolicy or CiliumNetworkPolicy), quarantine a pod, deny egress, then restore</li>
+      <li><b>Containment:</b> isolate (NetworkPolicy or CiliumNetworkPolicy), quarantine a pod, deny egress, then restore. On Cilium, a step counts as applied only once Cilium enforces it on the pod; if it doesn't within 90 s, the step is undone and fails</li>
       <li><b>Later:</b> deploy correlation, data restore (Velero, point-in-time recovery)</li></ul></div>
   <h3 style="margin-top:28px">Resilience tests</h3>
   <p>A sandbox lab with deliberately weak training apps (Juice Shop, DVWA), the polyglot shop, the detectors above and an attacker machine; stage 1 is three VMs on single-node k3s. Each run is marked <b>tests today</b> (load, poison message, abusing heals), <b>partly today</b> (web attack, movement inside) or <b>measures a gap</b> (config tampering, ransomware-style damage, poisoned dependency, tampered image, AI red team). Every run leaves a standalone report with its raw data. Design: <code>23-security-response.md</code>.</p>
@@ -525,6 +525,8 @@ end</pre></div></div>
   </ul></div>
   <div id="changelog"><h2>Changelog</h2>
   <ul class="tight">
+    <li><b>14 Dec 2026:</b> heal-k8s: an isolation counts as applied once Cilium enforces it (<code>--networkpolicy-check=cilium</code>); a rollback judges a reused ReplicaSet by when it became current; the healer gives containment steps 180 s</li>
+    <li><b>14 Dec 2026:</b> v0.1.1 released: the signed healing policy file (ADR-0016), reload without restart, the air-gapped bundle signed keyless; security recipes respond for real, with recordings on k3s and Cilium</li>
     <li><b>12 Dec 2026:</b> the polyglot shop and its playground moved from app to the cookbooks repository, next to the security recipes; kind or k3s</li>
     <li><b>13 Dec 2026:</b> installation: release images (milsiz/heals-healer, milsiz/heals-k8s), heals init and heals doctor (with a real smoke heal) inside the image, Docker Compose and a Helm chart; evidence logs opt-in</li>
     <li><b>13 Dec 2026:</b> design principle: nothing is released unless it is signed and verifiable (ADR-0015)</li>
