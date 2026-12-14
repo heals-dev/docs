@@ -76,7 +76,7 @@ built). The healer can produce and keep these for patients it observes.
 | The OpenID provider is compromised | It can sign in as linked approvers only, within their roles and never past the rules; pin its CA, narrow `algs`, and keep personal-token approvers for two-person requests |
 | A forged, replayed or invented webhook answer | The callback is signed with its own secret over every field, fresh within 5 minutes, single-use nonce in Postgres; the approver must exist, opt in to that webhook and hold the role; a two-person request needs one approver signed in to the healer itself |
 | Approval requests flood the people or the healer | 20 pending per patient, 1000 in all (past that: denied, never left waiting unseen); one request per incident at a time; webhook queue bounded; API bodies capped at 16 KiB |
-| An approval slips past a changed situation | The last approval re-runs the gate's checks (verdict, busy, frozen, budgets, the probe's offer) before anything runs |
+| An approval slips past a changed situation | The last approval re-runs the gate's checks (verdict, busy, frozen, budgets, the probe's offer) before anything runs. One queued behind a busy executor runs them again when it starts, and is void if they refuse |
 | Our own supply chain compromised | Section below |
 | A pod in a patient's namespace forges symptoms for a Deployment (heal-k8s) | The right to create pods in a patient's namespace is authority over that patient: grant it only to people and controllers you'd trust to restart or roll it back. heal-k8s still raises the bar: a pod must be in the Deployment's current ReplicaSet, run its template and carry a controller-made name, and a Deployment-level remedy needs the same symptom from min(2, replicas) such pods |
 

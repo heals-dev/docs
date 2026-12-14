@@ -114,3 +114,17 @@ credentials (only older tokens); `revoke` revokes tokens and OIDC links. A
 provider whose signing key is compromised can sign in as any linked
 identity, within those approvers' roles and never past the rules; that is
 the trust every app of that provider already places in it.
+
+## Addendum: queued approvals (2026-12-14)
+
+Built on app branch `sec-followups` ([18](../18-approvals-and-heal-modes.md),
+"Busy executor").
+
+An approval that completes a request while the patient's executor is busy
+with another treatment is recorded and queued; before, it was refused
+(`policy:busy`) and lost. Decisions 2 and 4 still hold. The request stays
+pending and expires at its usual expiry, and the gate's checks run when the
+treatment starts. A refusal at that point voids the request, so an approval
+never waits out a kill switch or a freeze to run later. At most 3 queued
+requests per patient. The queue lives in the database (an `approval_queued`
+intent log entry on a pending request), so a restart keeps it.

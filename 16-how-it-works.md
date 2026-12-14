@@ -421,11 +421,15 @@ mode exists for local development.
 `Healer.Incident.Case` is **one process per open incident**, the only writer
 for its row, so updates never race. It:
 
-- resumes the open incident from Postgres on start, or creates it, and arms
-  its quiet timer either way;
+- resumes the open incident from Postgres on start, and arms its quiet
+  timer either way. With none open, it creates the incident together with
+  the first signal it admits, in one transaction;
 - stores each signal in `signal_events` with
-  `on_conflict: :nothing` on `(patient, signal_id)`: a redelivered signal is
-  ignored, which is what makes probe resends safe;
+  `on_conflict: :nothing` on `(patient, sender, signal_id)`: a redelivered
+  signal is ignored, which is what makes probe resends safe. A redelivery
+  that arrives after its incident closed opens no new incident: its answer
+  is the incident that holds it, and the process ends. So no incident has
+  zero signals;
 - raises severity only upward and moves `last_seen_at` only forward;
 - closes itself after `quiet_after_ms` (5 min) with no new signals; a close
   the database refuses is tried twice more, then the process ends and the
@@ -449,7 +453,7 @@ sender in all.
 
 Tables (`priv/repo/migrations`): `incidents` (unique on patient +
 fingerprint for open incidents; status, counts, first/last seen) and
-`signal_events` (unique on patient + signal id).
+`signal_events` (unique on patient + sender + signal id).
 
 ## 6. Asking back: introspection
 

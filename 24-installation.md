@@ -44,7 +44,12 @@ every file that holds a secret is 0600, created owner-only before it is
 renamed into place. `--plan` prints what it would create, keep and update
 without writing anything; `--plan --json` prints the same for agents and
 review. A second run in the same folder adds patients, senders and approvers,
-and never overwrites a key.
+and never overwrites a key. It writes a file only when its content changes.
+A run with nothing new leaves the CA copies, `approvers.json`, `healer.env`
+and `operator.env` as they are, with the same bytes and mtime. So a running
+container that bind-mounts them (Docker Desktop) keeps seeing them. An
+approver keeps its salt and hash in `approvers.json` while they still match
+its token, name and roles.
 
 | Path | Goes to |
 |---|---|

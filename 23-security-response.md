@@ -44,7 +44,12 @@ First, small and in the current design:
 1. **Security class by rule.** A signal from a security source is security
    by definition; nothing is guessed. It is never healed without approval,
    security is notified, and auto-heal on that patient freezes (freezes and
-   approvals are built).
+   approvals are built). The treatment budget (3 treatments per patient and
+   executor in 10 minutes) never drops a security treatment. Past it, the
+   treatment waits for a person with the reason `budget`, which the
+   treatment and its `proposed` intent log entry show. The approval is not
+   held back by the budget either. Other treatments past the budget are
+   still denied.
 2. **Known-good means signed.** heals records each deployment's last good
    image digest and checks its signature (cosign) before any rollback or
    restart. It never heals onto an image it can't vouch for.
