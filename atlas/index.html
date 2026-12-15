@@ -525,6 +525,7 @@ end</pre></div></div>
   </ul></div>
   <div id="changelog"><h2>Changelog</h2>
   <ul class="tight">
+    <li><b>15 Dec 2026:</b> first pilot-style run on a VM with two real apps (k3s, Cilium, Falco, Tetragon). Found and fixed: a rollback could return to a broken revision during a dependency outage. heal-k8s now marks revisions known good after 5 minutes stable and rolls back only to one; a refused step's reason is recorded and uses no budget</li>
     <li><b>14 Dec 2026:</b> security follow-ups: the budget never drops a security treatment (it waits for a person); an approval given while the executor is busy is queued and checked again at start; heals init writes only what changed; no incident without a signal</li>
     <li><b>14 Dec 2026:</b> heal-k8s: an isolation counts as applied once Cilium enforces it (<code>--networkpolicy-check=cilium</code>); a rollback judges a reused ReplicaSet by when it became current; the healer gives containment steps 180 s</li>
     <li><b>14 Dec 2026:</b> v0.1.1 released: the signed healing policy file (ADR-0016), reload without restart, the air-gapped bundle signed keyless; security recipes respond for real, with recordings on k3s and Cilium</li>
