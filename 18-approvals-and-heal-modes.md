@@ -67,6 +67,9 @@ An approver (`Healer.Approvals.Approvers`) has an id (`alice`,
 - **Roles** are `glob=role`. The glob covers patients: `*` is any run of
   characters, and `checkout/*` covers `checkout` and `checkout/production`.
   Roles add up. `approve`: see, approve and deny. `deny`: see and deny.
+  `lift_freeze`: see the patient's security freeze and lift it, so its
+  treatments may run without people again (apart from `approve`: who
+  answers one request needn't be who ends the freeze).
   `kill_switch` (scope `*`): turn the healer's kill switch on or off.
 - **Relays**: the webhooks allowed to relay this person's answers. Empty by
   default: a webhook can't answer for someone who didn't opt in. A relayed
@@ -310,10 +313,11 @@ switch doesn't depend on `channels`.
 | Channel | Reaches people | Answers | Proof | Status |
 |---|---|---|---|---|
 | **API + `heals` CLI** | People pull pending requests | `heals approve` / `heals deny` | Personal token or OIDC ID token (Bearer; `heals login`) | **Built** |
-| **Webhook** | Signed POST of each request and change | Signed callback relaying a named approver | HMAC-SHA-384 callback signature, fresh, single use; approver opted in | **Built** |
+| **Webhook** | Signed POST of each request and change, and of each freeze and lift | Signed callback relaying a named approver | HMAC-SHA-384 callback signature, fresh, single use; approver opted in | **Built** |
+| **Chat notices** (Slack, Mattermost, Rocket.Chat) | A message when a request is made and when it ends, and when a patient is frozen or its freeze lifted | Not in chat: the message gives the `heals` commands | — | **Built** (`format: "chat"` webhooks) |
 | **IEx** | — | `Healer.Healing.approve/2`, `deny/2` with `by:` an approver id | Shell access | **Built** |
 | Console inbox | Pending requests in the console | Approve or deny after SSO | OIDC | Phase 5 |
-| Chat (Mattermost, Slack, Teams) | Message with the summary | Buttons; the chat user mapped to an approver | Signed action token + identity mapping | Later |
+| Chat answers (Mattermost, Slack, Teams) | Message with the summary | Buttons; the chat user mapped to an approver | Signed action token + identity mapping | Later |
 | Email | Message with the summary | One-time link to a confirmation page behind SSO | Signed action token + SSO | Later |
 | FIDO / biometric gate | A prompt on the approver's device | Touch or biometric on a hardware authenticator | WebAuthn assertion (exploring the owner's `human-gate`, github.com/interposed/human-gate) | Later, exploration |
 
@@ -335,6 +339,8 @@ A separate listener (`config :healer, :approvals_api`, default
 | `GET /v1/approvals/<id>` | One request; `404` if the approver has no role for its patient |
 | `POST /v1/approvals/<id>/approve` | `{"steps_hash", "reason"?}`: the hash is required |
 | `POST /v1/approvals/<id>/deny` | `{"reason", "steps_hash"?}`: the reason is required |
+| `GET /v1/freezes` | The security freezes in force (`patient`, `incident`, `frozen_at`) of the patients the approver holds `approve`, `deny` or `lift_freeze` for |
+| `POST /v1/freezes/<patient>/lift` | `{"reason": "..."}` (required), role `lift_freeze` on the patient; recorded as `security_freeze_lifted` with who and why; `404` if not frozen |
 | `POST /v1/kill-switch` | `{"on": bool}`, role `kill_switch` |
 | `POST /v1/webhooks/<id>/callback` | A webhook's signed callback (no token) |
 
@@ -402,6 +408,8 @@ heals approve <id> [--reason "..."] [--steps-hash <hash from show>] [--full]
 heals deny <id> --reason "..."
 heals whoami
 heals kill-switch on|off
+heals freezes                                        # patients a security incident froze
+heals lift <patient> --reason "..."                  # role lift_freeze
 heals login --issuer <url> --client-id <id>          # OIDC instead of a token file
 heals logout
 ```
@@ -480,6 +488,38 @@ usual rules: role for the patient, the patient in the webhook's `patients`,
 not the proposer, not twice, the exact steps, and for two or more approvals
 at least one direct approver.
 
+**Chat.** A webhook with `"format": "chat"` posts `{"text": "..."}` to an
+incoming-webhook URL, which Slack, Mattermost and Rocket.Chat take:
+
+```json
+[{"id": "oncall-chat", "format": "chat",
+  "url": "https://hooks.slack.com/services/...", "patients": ["*"]}]
+```
+
+No `secret` and no callback: the URL is the secret (the file stays mode
+0600), and people answer with `heals approve` or `heals deny`, which the
+message names with the request id. It posts once when a request is made
+(patient, security or not, how many approvals, the runbook's reason, the
+incident, each step with its parameters, reversibility and level, the
+deadline) and once when it ends (approved by whom, denied by whom,
+expired, void), not for each approval in between. Text from outside the
+healer's config (incident kind, source and subject, step parameters,
+names and reasons people gave) is shown as code, with `&`, `<` and `>`
+escaped and backticks replaced, so an alert label like `<!channel>` or a
+link can't page a channel or reach the people on call as a link. A
+message is at most 3,500 bytes, 8 steps.
+
+**Freezes.** When a security incident freezes a patient, and when a person
+lifts the freeze, every webhook covering the patient hears it: a chat
+webhook as a message naming the incident and the command to lift
+(`heals lift <patient> --reason "..."`), any other as a signed
+`dev.heals.patient.frozen` (`patient`, `incident`: `id`, `kind`, `source`,
+`subject`) or `dev.heals.patient.lifted` (`patient`, `by`, `reason`).
+Receivers ignore types they don't know. Once per freeze: a patient already
+frozen isn't announced again. Seen on a pilot: a real first-time egress
+froze an app, and its request waited two hours because nothing told
+anyone.
+
 **Threat model of this channel.**
 
 | Threat | What stops it |
@@ -494,6 +534,8 @@ at least one direct approver.
 | The webhook endpoint is compromised | It sees requests (no secrets) and can relay as above; it can't widen scope or skip the gate |
 | Delivery flood or slow receiver | Bounded queue, per-attempt timeout and answer cap; deliveries are advisory |
 | Secrets in payloads | None: no tokens, no secrets, no signal data |
+| A chat webhook's URL leaks | The holder can post to that channel, also messages that look like heals'; it can't answer (chat answers nothing) or see requests. Rotate the URL; trust only what `heals approvals` shows |
+| A crafted alert label in a chat message | Quoted as code and escaped: no mention, no link, no breaking out of the quote |
 
 ## Deferred
 

@@ -44,7 +44,9 @@ First, small and in the current design:
 1. **Security class by rule.** A signal from a security source is security
    by definition; nothing is guessed. It is never healed without approval,
    security is notified, and auto-heal on that patient freezes (freezes and
-   approvals are built). The treatment budget (3 treatments per patient and
+   approvals are built; each freeze and lift reaches the approval webhooks,
+   chat included, and a person with the `lift_freeze` role lifts it with
+   `heals lift <patient> --reason "..."`: 18-approvals-and-heal-modes.md). The treatment budget (3 treatments per patient and
    executor in 10 minutes) never drops a security treatment. Past it, the
    treatment waits for a person with the reason `budget`, which the
    treatment and its `proposed` intent log entry show. The approval is not
