@@ -171,7 +171,7 @@ Kubernetes remedies (8i).
 
 | Change | Signal |
 |---|---|
-| A container's restart count went up | `crash`, subject `container/<name>`, reason from the last termination (`OOMKilled` adds `oom: true`, exit code) |
+| A container's restart count went up | `crash`, subject `container/<name>` (`container/<name>@<pod-template-hash>` once it counts for the Deployment), reason from the last termination (`OOMKilled` adds `oom: true`, exit code) |
 | First sight of a container in `CrashLoopBackOff` | `crash` (past restarts are never replayed) |
 | Entering `ImagePullBackOff`, `ErrImagePull`, `CreateContainerConfigError`, `InvalidImageName` | `vital`, error, once on entry |
 | A running pod loses readiness | `vital`, subject `readiness`, warning |
