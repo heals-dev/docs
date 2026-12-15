@@ -18,10 +18,18 @@ A patient no contract covers has the built-in contract, version 0:
 |---|---|
 | No probe connected for the patient | `unknown` (never act) |
 | A `crash` or `supervisor_gave_up` signal in the window (60 s) | `degraded` |
+| A stuck rollout: a `vital` signal about `rollout` in the window | `degraded` |
 | Otherwise | `healthy` |
 
-Every contract you write keeps that rule (named `failures`) unless it says
-`builtin: false`.
+Every contract you write keeps those rules (named `failures` and
+`stuck_rollout`) unless it says `builtin: false`.
+
+heal-k8s reports a rollout that hit `ProgressDeadlineExceeded` when it
+happens and again every 30 s while it lasts. A release stuck on a version
+whose pods never run is degraded, even while the old pods still serve
+everyone: the next deploy waits behind it, and a node drain can put the
+broken version in front of users. Once the rollout completes, the reports
+stop and the patient is healthy again.
 
 ## Where contracts live
 

@@ -175,7 +175,7 @@ Kubernetes remedies (8i).
 | First sight of a container in `CrashLoopBackOff` | `crash` (past restarts are never replayed) |
 | Entering `ImagePullBackOff`, `ErrImagePull`, `CreateContainerConfigError`, `InvalidImageName` | `vital`, error, once on entry |
 | A running pod loses readiness | `vital`, subject `readiness`, warning |
-| A rollout hits `ProgressDeadlineExceeded` | `vital`, source `deployment/<name>`, subject `rollout` |
+| A rollout hits `ProgressDeadlineExceeded` (again every 30 s while it lasts) | `vital`, source `deployment/<name>`, subject `rollout` |
 
 The source is the pod's stable owner (`deployment/checkout`, not the pod), so
 every replica's problem shares one fingerprint. `internal/signal` turns a
@@ -565,13 +565,15 @@ Without one of its own, a patient has the built-in contract, version 0:
 |---|---|
 | No probe connected for the patient | `:unknown` (never act) |
 | A `crash` or `supervisor_gave_up` signal in the window (60 s) | `:degraded` |
+| A rollout heal-k8s reports stuck (`vital` about `rollout`) in the window | `:degraded` |
 | Otherwise | `:healthy` |
 
 **Contracts are data**: per patient glob, in `config :healer, :contracts`
 and optionally a JSON file (`HEALS_CONTRACTS_FILE`), checked when the healer
 starts (a bad contract stops it, naming the contract, rule and field). Each
-contract is a list of named rules, and keeps the built-in rule unless it
-says `builtin: false`:
+contract is a list of named rules, and keeps the built-in rules (`failures`;
+`stuck_rollout`, a rollout heal-k8s reports stuck) unless it says
+`builtin: false`:
 
 ```elixir
 %{patient: "patient_zero",
