@@ -179,7 +179,14 @@ in `Hello.protocol_version`. Between the two:
    treatment is then bound to the new session (`rebound` in the intent log,
    reason `result_redelivered`), so its next steps, and any rollback, go to
    the probe that ran the earlier ones. Anything else is acknowledged and
-   dropped.
+   dropped, with one exception (6).
+6. When the healer itself restarted mid-treatment, the treatment was marked
+   `interrupted` at boot (`interrupted` in its intent log, with the state it
+   was in) and has no executor left. A result sent again for it, naming the
+   session it was bound to, for this patient, is recorded and never acted
+   on: `result_after_restart` (step, outcome, undo ref, who reported it),
+   once per step, and the treatment's reason says the step was applied
+   unverified, so a person can check it and roll it back.
 
 The session id is 128 random bits only the healer and that connection's
 probe saw, so another probe of the same patient can't claim its results.
