@@ -13,7 +13,7 @@ built and waits for agents, Phase 3 has not started. The work, in order:
 | M1 | **Notifications release**: chat webhooks (Slack, Mattermost, Rocket.Chat), freeze and lift notices, `heals freezes` / `heals lift` and the `lift_freeze` role, the chart's `approvalWebhooks` | approvals (done) | Built and green in CI (app `b09d1e4`); released as v0.1.6. The webhook drill on the pilot VM is for another day |
 | P2 | **Phase 2 finished**: treatment results sent again after a reconnect (protocol 1.4), grouping of generic exception types, ConfigMap revert, a live flagd run of `set_flag` | | Done (16 Dec) |
 | M2 | **Grants** ([22](22-trust-and-evidence.md#grants)): case grant ("act yourself next time") first, then window grant ("until Friday"); a hard end and a budget; ends on a failed or flapping fix; revocable at once (CLI, API, kill switch); CLI and API to create, list and revoke; every covered heal names its grant in the intent log; the digest of what heals did | M1 (the digest and grant notices use the same channels) | Built 16 Dec ([22](22-trust-and-evidence.md#grants), "As built"); daily digest and environments later |
-| A | **Propose-only agents**, in parallel with M2 (below) | | Not started |
+| A | **Propose-only agents**, in parallel with M2 (below) | | Built 16 Dec |
 | M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Designed, not started |
 | M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3 | Designed, not started |
 | M5 | **Grants for agent fixes**: a grant may cover agent proposals (`proposers`), per agent and model, only above a minimum eval score, optionally only after a proof | M2, A2, A3 | Not started |
@@ -23,10 +23,10 @@ Track A runs beside M2, one step after the other:
 
 | # | Step | Needs | Status |
 |---|---|---|---|
-| A1 | `Healer.Agent` behaviour (so one agent can be swapped for another); Jido (`jido`, `jido_action`, `jido_signal`); the model connection through `jido_ai` / `req_llm`, local-first ([ADR-0005](adr/0005-local-first-llm.md)); cost tracking | | Not started |
-| A2 | **Eval suite** ([12](12-evals.md)): scenarios over every polyglot-shop and patient_zero fault, replay of recorded incidents, adversarial cases, in CI | the playground faults (done) | Not started |
-| A3 | **Diagnostician and Planner in shadow mode**: they read through the introspection API and the Phase 4 tools, and propose only through `propose/3`; every proposal goes through the gate and waits for a person; compared with what people did | A1, A2 | Not started |
-| A4 | **Legion trial** for the Diagnostician, against the Jido one on the eval suite (accuracy, tokens, wall time) | A2, A3, introspection | Not started |
+| A1 | `Healer.Agent` behaviour (so one agent can be swapped for another); Jido (`jido`, `jido_action`, `jido_signal`); the model connection through `jido_ai` / `req_llm`, local-first ([ADR-0005](adr/0005-local-first-llm.md)); cost tracking | | Built 16 Dec ([25](25-agents.md)) |
+| A2 | **Eval suite** ([12](12-evals.md)): scenarios over every polyglot-shop and patient_zero fault, replay of recorded incidents, adversarial cases, in CI | the playground faults (done) | Built 16 Dec; results in [12](12-evals.md#results) |
+| A3 | **Diagnostician and Planner in shadow mode**: they read through the introspection API and the Phase 4 tools, and propose only through `propose/3`; every proposal goes through the gate and waits for a person; compared with what people did | A1, A2 | Built 16 Dec: shadow and propose modes, off by default |
+| A4 | **Legion trial** for the Diagnostician, against the Jido one on the eval suite (accuracy, tokens, wall time) | A2, A3, introspection | Ran 16 Dec: with qwen2.5:7b, 1 of 10 vs Jido's 10 of 10; Jido stays default |
 
 Already in place for both tracks: the approvals router, approvers and roles,
 expiry; signed steps and the steps hash; the intent log; the policy gate

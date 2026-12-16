@@ -40,6 +40,7 @@ workspace folder (ADR-0009).
 | [23-security-response.md](23-security-response.md) | Design: response rather than detection; detectors heals listens to; the resilience lab |
 | [adr/0014-trust-and-evidence.md](adr/0014-trust-and-evidence.md) | Trust and evidence as one model (proposed) |
 | [24-installation.md](24-installation.md) | Design: install paths (try it, Compose, Helm, air-gapped; packages and Ansible later), `heals init`, verifying images, `heals doctor`, agents using the same tools |
+| [25-agents.md](25-agents.md) | Agents that diagnose and propose (Phase 3): Jido, local models, evals, the Legion trial |
 | [adr/0015-signed-releases.md](adr/0015-signed-releases.md) | Nothing is released unless it is signed and verifiable |
 | [adr/0016-signed-policy.md](adr/0016-signed-policy.md) | The healing policy is a file, signed by the operator |
 | [adr/](adr/) | Architecture Decision Records |
