@@ -1123,6 +1123,7 @@ Healer environment (`apps/healer/config/runtime.exs`):
 | `HEALS_APPROVALS_IP`, `HEALS_APPROVALS_PORT` | Approvals API address (default 127.0.0.1:7490) |
 | `HEALS_APPROVAL_WEBHOOKS_FILE` | Approval webhooks, a JSON list (mode 0600) |
 | `HEALS_APPROVAL_EXPIRY_MS` | How long a request stays open (default 30 min) |
+| `HEALS_GRANT_MAX_DAYS`, `HEALS_GRANT_MAX_HEALS` | The furthest end and the largest budget a grant may have (default 30 days and 100 heals; at most 365 and 10000) |
 | `HEALS_OIDC_ISSUER`, `HEALS_OIDC_CLIENT_ID` | One OIDC provider for approvers; setting the issuer turns OIDC sign-in on next to personal tokens |
 | `HEALS_OIDC_CA` | Pin the provider's CA (default: the system's CAs) |
 | `HEALS_OIDC_MAP_BY`, `HEALS_OIDC_EMAIL_DOMAINS` | `subject` (default) or `subject,email`; email mapping needs the domains |

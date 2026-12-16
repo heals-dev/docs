@@ -86,7 +86,9 @@ ends, the patient is back to its mode, and back to asking.
   the kill switch), a security treatment or a patient frozen by one, an
   operator's proposal, or an agent's (that is M5).
 - `until` is at most 30 days ahead and `max_heals` at most 100; both are
-  required. Nothing ever applies because nobody answered: a request past
+  required. The operator may change the bounds (`HEALS_GRANT_MAX_DAYS`, up
+  to 365; `HEALS_GRANT_MAX_HEALS`, up to 10000), never remove them: any
+  other value stops the healer. Nothing ever applies because nobody answered: a request past
   its expiry never runs, and a grant is never what one turns into.
 - A **case grant** is asked for with each approval (`--grant-for 8h
   --grant-heals 3`, or `"grant"` in the approve call). It is made only when
