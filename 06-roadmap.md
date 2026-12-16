@@ -14,9 +14,9 @@ built and waits for agents, Phase 3 has not started. The work, in order:
 | P2 | **Phase 2 finished**: treatment results sent again after a reconnect (protocol 1.4), grouping of generic exception types, ConfigMap revert, a live flagd run of `set_flag` | | Done (16 Dec) |
 | M2 | **Grants** ([22](22-trust-and-evidence.md#grants)): case grant ("act yourself next time") first, then window grant ("until Friday"); a hard end and a budget; ends on a failed or flapping fix; revocable at once (CLI, API, kill switch); CLI and API to create, list and revoke; every covered heal names its grant in the intent log; the digest of what heals did | M1 (the digest and grant notices use the same channels) | Built 16 Dec ([22](22-trust-and-evidence.md#grants), "As built"); daily digest and environments later |
 | A | **Propose-only agents**, in parallel with M2 (below) | | Built 16 Dec |
-| M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Designed, not started |
-| M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3 | Designed, not started |
-| M5 | **Grants for agent fixes**: a grant may cover agent proposals (`proposers`), per agent and model, only above a minimum eval score, optionally only after a proof | M2, A2, A3 | Not started |
+| M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Built 16 Dec in the healer ([22](22-trust-and-evidence.md)); probe-side validate needs protocol 1.5 |
+| M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3, signals tagged with their replica | Not built: needs a per-replica verdict first ([22](22-trust-and-evidence.md), "Canary (M4)") |
+| M5 | **Grants for agent fixes**: a grant may cover agent proposals (`proposers`), per agent and model, only above a minimum eval score, optionally only after a proof | M2, A2, A3 | Built 16 Dec ([22](22-trust-and-evidence.md)): `proposers: agent` with minimum eval scores, checked against the model in force |
 | P3 | **The rest of Phase 3**: the TypeScript and Java SDKs; the kagent adapter (exploring) | | Not started |
 
 Track A runs beside M2, one step after the other:

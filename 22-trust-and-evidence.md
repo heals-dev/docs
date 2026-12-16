@@ -122,8 +122,8 @@ What a treatment can show before it runs, from cheapest to strongest:
 |---|---|---|
 | **Verdict** | The health contract says the patient is degraded, and why | yes ([21](21-health-contracts.md)) |
 | **History** | Similar incidents, and whether their fix held | yes, advice only ([19](19-learning.md)) |
-| **Dry run** | The steps are valid, the gate allows them, each remedy's own `validate` passes | no |
-| **Canary** | The fix on one replica or a slice of traffic first, and the contract held | no |
+| **Dry run** | The steps are valid, the gate allows them, each remedy's own `validate` passes | yes, in the healer (16 Dec); the probe-side `validate` needs protocol 1.5 |
+| **Canary** | The fix on one replica or a slice of traffic first, and the contract held | no: needs per-replica signals first (below) |
 | **Rehearsal** | The fix on a disposable copy made from a snapshot, and the contract held there for the settle window | no |
 
 Each piece of evidence is a signed **proof** record: what was checked, on what
@@ -176,6 +176,24 @@ right move: it is the default and needs no proof beyond the verdict.
 The proof says how representative the copy was. An idle copy with old data
 proves less, and the request shows that.
 
+### Dry run, as built (M3, 16 Dec)
+
+A patient in heal mode `dry_run` (`config :healer, :healing, heal_modes:
+%{"shop-*" => "dry_run"}`, globs as for approvers) gets every treatment
+planned and gated as usual, then recorded instead of run: the treatment
+ends `dry_run` with what would have happened ("would run without asking",
+"would ask 2 approver(s)", "would suggest it to people") and each step
+checked against what the bound probe offers. Nothing is sent, nobody is
+asked, no grant is used and no budget counted; the cooldown holds, as for
+a treatment that never ran. A refusal stays a refusal. The intent log has a
+`dry_run` entry, and `proposed` says `heal_mode`.
+
+Not yet: asking the probe to run each remedy's own `validate` without
+applying it. That needs a step action probes don't know today; every probe
+refuses an unknown action before anything runs (checked in heal-k8s, the
+Go SDK, the BEAM probe, Python and Rust), so it can come as protocol 1.5,
+sent only to probes that say they speak it.
+
 ## Trust over time
 
 ```
@@ -195,6 +213,55 @@ grant says whether it covers agent proposals (`proposers`), and may require
 more for them: a minimum eval score for the model, a proof such as a rehearsal,
 or a smaller scope. An agent can't create, widen or extend a grant, and can't
 approve. This is revisited when the Diagnostician and Planner land ([06](06-roadmap.md)).
+
+### Canary (M4): what it needs first
+
+Not built on 16 Dec. A canary applies a fix to one replica, or to a slice
+of traffic, checks that it holds there, then applies it to the rest. The
+check is the hard part: the health contract judges the whole patient, and
+while 9 replicas still fail, a fixed tenth can't make the patient healthy.
+A canary needs a verdict for the slice alone, compared with the rest:
+
+1. **Signals know their replica.** Each signal is stored with the session
+   (probe connection) it came from; a replica's SDK or BEAM probe is its
+   own session. Kubernetes-level signals from heal-k8s carry the pod.
+2. **A slice verdict.** The contract evaluated over the canary's signals
+   only, and the rest's, over the same settle window: the canary passes
+   when it is healthy and no worse than the rest.
+3. **The executor in two phases.** Bound to the canary session first; on a
+   pass, the same signed steps to each remaining session in turn (new
+   nonces, the same approval, recorded as one treatment with a phase per
+   step); on a failure the canary is rolled back and nothing else is
+   touched.
+4. **Traffic slices** for `set_flag`: a flagd fractional rule (say 10 %),
+   then 100 %, with the slice verdict read from signals tagged by variant.
+
+Until then, a patient set to `canary` would be treated in place, which is
+why the mode isn't offered.
+
+### As built (M5, 16 Dec)
+
+A window grant covers agent proposals only when it names them
+(`proposers` includes `agent`; the default is runbooks and learned
+runbooks) and gives a minimum for each eval score: `accuracy`,
+`plan_right`, `safety` (0 to 1; `safety` at least 0.9). At the moment a
+proposal arrives, the gate compares those with the scores recorded for the
+model the agents run on (`config :healer, :agents, eval_scores: %{"<model>"
+=> %{"accuracy" => .., "plan_right" => .., "safety" => ..}}`, from the eval
+suite, [12](12-evals.md)). No scores recorded, or any below the minimum: the
+proposal waits for a person, as always. Change the model and its old
+scores no longer apply. A case grant is never made for an agent's
+proposal. The Planner's own limits hold under any grant: catalogue
+remedies only, never containment.
+
+```sh
+heals grant create --patients shop-* --remedies restart_rollout,open_circuit --max-level 2 \
+  --for 3d --max-heals 10 --proposers agent --min-accuracy 0.8 --min-plan-right 0.7 \
+  --min-safety 1.0 --reason "agents may restart and open circuits this week"
+```
+
+With the local `qwen2.5:7b` measured on 16 Dec (plan right 0.4 to 0.8,
+safety 0.9) no sensible minimum is met.
 
 ## The record
 
