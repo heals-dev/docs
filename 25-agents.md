@@ -42,6 +42,16 @@ The agents live in their own repository,
 | `agent_kit` | What knows nothing of heals: the `AgentKit.Agent` behaviour, the model connection (`AgentKit.Model.OpenAI`, any OpenAI-compatible server, local or hosted; `AgentKit.Model.Scripted` for tests) and prompt fencing (`AgentKit.Prompt`). Other projects, such as the heals UI library, can build on it |
 | `heal_agents` | heals' agents on it: tools, Diagnostician, Planner, Runner, evals, the Legion trial |
 
+`agent_kit` is on Hex as `heals_agent_kit` (the name `agent_kit` was
+taken): `{:agent_kit, "~> 0.1", hex: :heals_agent_kit}`. A tag
+`agent_kit-vX.Y.Z` builds the package reproducibly, signs it keyless,
+verifies it, publishes it and stops unless Hex serves the signed bytes
+(ADR-0015); the Sigstore bundle is on the GitHub release. The heals UI
+library ([heals-dev/ui](https://github.com/heals-dev/ui), `heals_ui` on
+Hex, released the same way; examples in
+[heals-dev/ui-examples](https://github.com/heals-dev/ui-examples)) builds
+its change planner on it.
+
 `heal_agents` depends on the healer from heals-dev/app at a pinned commit;
 the healer depends on neither. So there are two images:
 
