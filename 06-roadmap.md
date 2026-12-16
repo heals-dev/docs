@@ -12,7 +12,7 @@ built and waits for agents, Phase 3 has not started. The work, in order:
 |---|---|---|---|
 | M1 | **Notifications release**: chat webhooks (Slack, Mattermost, Rocket.Chat), freeze and lift notices, `heals freezes` / `heals lift` and the `lift_freeze` role, the chart's `approvalWebhooks` | approvals (done) | Built and green in CI (app `b09d1e4`); released as v0.1.6. The webhook drill on the pilot VM is for another day |
 | P2 | **Phase 2 finished**: treatment results sent again after a reconnect (protocol 1.4), grouping of generic exception types, ConfigMap revert, a live flagd run of `set_flag` | | Done (16 Dec) |
-| M2 | **Grants** ([22](22-trust-and-evidence.md#grants)): case grant ("act yourself next time") first, then window grant ("until Friday"); a hard end and a budget; ends on a failed or flapping fix; revocable at once (CLI, API, kill switch); CLI and API to create, list and revoke; every covered heal names its grant in the intent log; the digest of what heals did | M1 (the digest and grant notices use the same channels) | Designed, not started |
+| M2 | **Grants** ([22](22-trust-and-evidence.md#grants)): case grant ("act yourself next time") first, then window grant ("until Friday"); a hard end and a budget; ends on a failed or flapping fix; revocable at once (CLI, API, kill switch); CLI and API to create, list and revoke; every covered heal names its grant in the intent log; the digest of what heals did | M1 (the digest and grant notices use the same channels) | Built 16 Dec ([22](22-trust-and-evidence.md#grants), "As built"); daily digest and environments later |
 | A | **Propose-only agents**, in parallel with M2 (below) | | Not started |
 | M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Designed, not started |
 | M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3 | Designed, not started |
@@ -101,7 +101,7 @@ Then:
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
 a poison message in payments is quarantined through the Python SDK.
 
-- **Delegated approvals (M2 in the build plan above)**: two forms of one signed,
+- ✅ **Delegated approvals (M2 in the build plan above, built 16 Dec)**: two forms of one signed,
   scoped standing approval.
   - *"Act yourself next time"*, offered while approving a request: if the same
     case comes back (same patient and trigger, the same signed steps), heals

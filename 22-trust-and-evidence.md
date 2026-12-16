@@ -37,7 +37,7 @@ Who may let a treatment run, from most to least involved:
 | Authority | Who holds it | Built |
 |---|---|---|
 | **Approval** | Named approvers with a role for the patient; one or two of them, per patient and level ([18](18-approvals-and-heal-modes.md)) | yes |
-| **Grant** | A standing approval a person signed, scoped and time-boxed (below) | no |
+| **Grant** | A standing approval a person signed, scoped and time-boxed (below) | yes (16 Dec, `Healer.Grants`) |
 | **Learned runbook in `auto`** | A runbook a person promoted, which graduated after kept heals in a row, if the operator allows graduation ([19](19-learning.md)) | yes |
 | **Policy** | Low-level, reversible fixes the gate allows on its own in the patient's autonomy mode | yes |
 
@@ -77,6 +77,42 @@ Rules:
 
 A grant is a temporary raise on top of the patient's autonomy mode. When it
 ends, the patient is back to its mode, and back to asking.
+
+**As built** (`Healer.Grants`, 16 Dec):
+
+- A grant answers only "who lets it run": a treatment the gate would send to
+  people in the patient's autonomy mode (`needs_approval`, a learned runbook
+  in assist). It never covers a refusal (verdict, frozen, budget, flapping,
+  the kill switch), a security treatment or a patient frozen by one, an
+  operator's proposal, or an agent's (that is M5).
+- `until` is at most 30 days ahead and `max_heals` at most 100; both are
+  required. Nothing ever applies because nobody answered: a request past
+  its expiry never runs, and a grant is never what one turns into.
+- A **case grant** is asked for with each approval (`--grant-for 8h
+  --grant-heals 3`, or `"grant"` in the approve call). It is made only when
+  every approval the request needs asked for one, with the earliest end and
+  the smallest budget asked, and covers the same patient, the same trigger
+  (kind, source, subject) and the same plan (executor, level, remedies,
+  params, reversibility) from the same proposer (runbook or learned).
+- A **window grant** (`heals grant create`) names patients or globs,
+  remedies (or `*`), the highest level, whether forward-only is in, and
+  `proposers`. Each signer holds the approve role for every patient or glob
+  as written. Forward-only or level 4 needs two signers and named remedies;
+  until the second signs (`heals grant sign`), it covers nothing.
+- One heal is taken atomically when a treatment is proposed under it, so
+  two can't take its last. A covered treatment that ends other than kept,
+  or a covered patient the gate finds flapping, ends a case grant and takes
+  the patient out of a window grant (it ends when none is left).
+- Revoked from the CLI or API with a reason; the kill switch revokes every
+  grant; a sweep ends those past `until`.
+- On the record: `grant_created`, `grant_signed`, `grant_used`,
+  `grant_narrowed`, `grant_ended` and `grant_revoked` in the intent log; each
+  covered treatment has `grant_id` and its `proposed` entry names the grant
+  and its signers. Webhooks get `dev.heals.grant.granted`, `.heal`,
+  `.narrowed` and `.ended` (chat as messages): the live digest. `heals grant
+  show` lists what was done under one.
+- Not yet: `proof` (dry run and canary are M3 and M4), environments, and a
+  daily digest.
 
 ## Evidence
 

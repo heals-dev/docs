@@ -341,6 +341,11 @@ A separate listener (`config :healer, :approvals_api`, default
 | `POST /v1/approvals/<id>/deny` | `{"reason", "steps_hash"?}`: the reason is required |
 | `GET /v1/freezes` | The security freezes in force (`patient`, `incident`, `frozen_at`) of the patients the approver holds `approve`, `deny` or `lift_freeze` for |
 | `POST /v1/freezes/<patient>/lift` | `{"reason": "..."}` (required), role `lift_freeze` on the patient; recorded as `security_freeze_lifted` with who and why; `404` if not frozen |
+| `GET /v1/grants`, `GET /v1/grants/<id>` | Grants of patients the approver may see; one with its `digest` (the treatments done under it) |
+| `POST /v1/grants` | A window grant: `patients`, `remedies`, `max_level`, `forward_only`, `until`, `max_heals`, `proposers`, `reason`; the approve role on each patient; `201`; `awaiting_signer` when it needs two |
+| `POST /v1/grants/<id>/sign` | The second signer, another approver |
+| `POST /v1/grants/<id>/revoke` | `{"reason": "..."}` (required): ends it at once |
+| `POST /v1/approvals/<id>/approve` with `"grant": {"until", "max_heals"}` | This approval asks for a case grant |
 | `POST /v1/kill-switch` | `{"on": bool}`, role `kill_switch` |
 | `POST /v1/webhooks/<id>/callback` | A webhook's signed callback (no token) |
 
@@ -410,6 +415,13 @@ heals whoami
 heals kill-switch on|off
 heals freezes                                        # patients a security incident froze
 heals lift <patient> --reason "..."                  # role lift_freeze
+heals approve <id> --grant-for 8h --grant-heals 3    # and a case grant: act yourself next time
+heals grants                                         # grants of patients you may see
+heals grant show <id>                                # one, with what was done under it
+heals grant create --patients shop-* --remedies restart_rollout --max-level 2 \
+  --for 3d --max-heals 10 --reason "..."             # a window grant
+heals grant sign <id>                                # the second signer of a risky one
+heals grant revoke <id> --reason "..."               # ends it at once
 heals login --issuer <url> --client-id <id>          # OIDC instead of a token file
 heals logout
 ```
@@ -551,7 +563,7 @@ anyone.
 - **Console inbox** with the console (Phase 5).
 - Old requests are kept; a retention job is not built yet.
 
-### Delegated approvals (next: M2 in the roadmap's build plan)
+### Delegated approvals (grants, built 16 Dec)
 
 Two forms of a signed, scoped standing approval: *"act yourself next time"*,
 offered while approving (the same patient, trigger and signed steps, for a time
@@ -561,7 +573,8 @@ approvals of the riskiest covered fix; forward-only and level 4 only when named,
 with two signers; a hard end and a budget; a failed or flapping fix ends the
 grant; revocable at once; no agent can create, widen or extend one; every heal
 names its grant in the intent log. A grant's end is a time the signers chose;
-it never turns an unanswered request into a yes. See the roadmap ([06](06-roadmap.md)).
+it never turns an unanswered request into a yes. How it is built, and what a
+grant never covers: [22](22-trust-and-evidence.md#grants).
 
 ## 2. Heal modes
 
