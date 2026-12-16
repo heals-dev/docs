@@ -17,7 +17,7 @@ built and waits for agents, Phase 3 has not started. The work, in order:
 | M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Built 16 Dec in the healer ([22](22-trust-and-evidence.md)); probe-side validate needs protocol 1.5 |
 | M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3, signals tagged with their replica | Not built: needs a per-replica verdict first ([22](22-trust-and-evidence.md), "Canary (M4)") |
 | M5 | **Grants for agent fixes**: a grant may cover agent proposals (`proposers`), per agent and model, only above a minimum eval score, optionally only after a proof | M2, A2, A3 | Built 16 Dec ([22](22-trust-and-evidence.md)): `proposers: agent` with minimum eval scores, checked against the model in force |
-| P3 | **The rest of Phase 3**: the TypeScript and Java SDKs; the kagent adapter (exploring) | | Not started |
+| P3 | **The rest of Phase 3**: the TypeScript and Java SDKs; the kagent adapter (exploring) | | SDKs v0 built 16 Dec as local repos `sdk-ts` (Node 22.20+, OpenSSL 3.5 for the TLS profile; 114 tests) and `sdk-java` (JDK 21 with BouncyCastle 1.87 TLS; 83 tests), not yet published (their GitHub repositories don't exist yet); kagent not started |
 
 Track A runs beside M2, one step after the other:
 
