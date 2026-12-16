@@ -23,14 +23,35 @@ incident opens ──► Diagnostician ──► Planner ──► shadow record
 
 | Part | Module | What it does |
 |---|---|---|
-| Behaviour | `Healer.Agent` | `name/0`, `role/0` (`:diagnose` or `:plan`), `run/2`. Any agent (Jido, Legion, a kagent adapter, plain code) implements it, so one can replace another |
-| Model | `Healer.Agents.Model` | One call: messages and tools in, text, tool calls and token usage out. `Healer.Agents.Model.OpenAI` talks to any OpenAI-compatible server (Ollama, vLLM, llama.cpp, LM Studio; local first); `Healer.Agents.Model.Scripted` replays recorded answers for tests and evals |
-| Tools | `Healer.Agents.Tools` | Read-only Jido Actions: `incident`, `signals`, `health`, `introspect` (the BEAM probe's `vm`, `top_processes`, `process_info`, `supervision_tree`), `similar_incidents`, `catalogue`. Each answer is bounded and marked as data from outside |
-| Diagnostician | `Healer.Agents.Diagnostician` | A Jido agent: a tool-calling loop (at most 8 tool calls, a token budget) that ends in a diagnosis: root cause, confidence, the tool calls it rests on |
-| Planner | `Healer.Agents.Planner` | Steps from the catalogue only, at most 3, params an object, never a containment remedy; the smallest blast radius that fits; or no plan |
-| Runner | `Healer.Agents.Runner` | Runs them when an incident opens (config `:agents`), records each run (`agent_runs`: model, tokens, cost, wall time, output), and in `propose` mode proposes through `Healer.Healing.propose/3` with `origin: "agent"` |
-| Shadow | `Healer.Agents.Shadow` | When the incident closes, compares what the agents suggested with what people approved and what was kept |
-| Evals | `apps/healer/evals`, `mix healer.eval` | Every polyglot-shop and patient_zero fault as a scenario, adversarial cases, replay of recorded runs |
+| Behaviour | `HealAgents.Agent` | `name/0`, `role/0` (`:diagnose` or `:plan`), `run/2`. Any agent (Jido, Legion, a kagent adapter, plain code) implements it, so one can replace another |
+| Model | `HealAgents.Model` | One call: messages and tools in, text, tool calls and token usage out. `HealAgents.Model.OpenAI` talks to any OpenAI-compatible server (Ollama, vLLM, llama.cpp, LM Studio; local first); `HealAgents.Model.Scripted` replays recorded answers for tests and evals |
+| Tools | `HealAgents.Tools` | Read-only Jido Actions: `incident`, `signals`, `health`, `introspect` (the BEAM probe's `vm`, `top_processes`, `process_info`, `supervision_tree`), `similar_incidents`, `catalogue`. Each answer is bounded and marked as data from outside |
+| Diagnostician | `HealAgents.Diagnostician` | A Jido agent: a tool-calling loop (at most 8 tool calls, a token budget) that ends in a diagnosis: root cause, confidence, the tool calls it rests on |
+| Planner | `HealAgents.Planner` | Steps from the catalogue only, at most 3, params an object, never a containment remedy; the smallest blast radius that fits; or no plan |
+| Runner | `HealAgents.Runner` | Runs them when an incident opens (config `:agents`), records each run (`agent_runs`: model, tokens, cost, wall time, output), and in `propose` mode proposes through `Healer.Healing.propose/3` with `origin: "agent"` |
+| Shadow | `HealAgents.Runner` (on close) | When the incident closes, compares what the agents suggested with what people approved and what was kept |
+| Evals | `apps/heal_agents/evals`, `mix test test/evals --only eval` | Every polyglot-shop and patient_zero fault as a scenario, adversarial cases, replay of recorded runs |
+
+## Packaging
+
+The agents are their own Mix project, `apps/heal_agents`, which depends on
+the healer; the healer does not depend on them. So there are two images:
+
+| Image | Built from | Carries |
+|---|---|---|
+| `heals-healer` (default) | `apps/healer` | No agent code and none of its dependencies (Jido, jido_ai, req_llm and the rest: 32 packages), in the image or its SBOM |
+| `heals-healer-agents` | `apps/heal_agents` (`deploy/healer/Dockerfile`, `HEALS_APP=heal_agents`) | The same healer with the agents added; built, signed and attested like the others |
+
+The healer keeps what it must know of agents (`Healer.Agents`): their
+config, their runs (`Healer.Agents.Run`, the `agent_runs` table, in every
+image so the schema is the same) and the label of the model in force,
+which grants for agent fixes check eval scores against. A model's label is
+its `name:`, else the model it asks for (`qwen2.5:7b`), else its module.
+Agents switched on in the default image are logged at boot and run
+nowhere.
+
+Next, once the agent API settles: the agents in a repository of their own,
+as a plugin the app doesn't fetch at all.
 
 ## Rules
 
@@ -70,7 +91,7 @@ tokens and cost per day and per model.
 
 ## Legion trial (A4)
 
-The same Diagnostician role, written with Legion 0.7 (`Healer.Agents.Legion`,
+The same Diagnostician role, written with Legion 0.7 (`HealAgents.Legion`,
 dev and test only): the model writes small Lua scripts that call the same
 read-only tools (`Probe.signals()`, `Probe.introspect("top_processes",
 ...)`), run in Legion's sandbox (a Lua VM in Elixir, time, memory and CPU
@@ -81,7 +102,7 @@ finished 10 of 10 and stays the default. Details: [12](12-evals.md#results).
 
 ## As built (16 Dec 2026)
 
-- The model connection: `Healer.Agents.Model.OpenAI` (req_llm, inline model,
+- The model connection: `HealAgents.Model.OpenAI` (req_llm, inline model,
   no key for a local server), `Model.Scripted` for tests and evals.
 - Tool answers show their call id, so a diagnosis can cite it; grounding is
   checked against the calls actually made.

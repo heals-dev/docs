@@ -23,10 +23,11 @@ Track A runs beside M2, one step after the other:
 
 | # | Step | Needs | Status |
 |---|---|---|---|
-| A1 | `Healer.Agent` behaviour (so one agent can be swapped for another); Jido (`jido`, `jido_action`, `jido_signal`); the model connection through `jido_ai` / `req_llm`, local-first ([ADR-0005](adr/0005-local-first-llm.md)); cost tracking | | Built 16 Dec ([25](25-agents.md)) |
+| A1 | `HealAgents.Agent` behaviour (so one agent can be swapped for another); Jido (`jido`, `jido_action`, `jido_signal`); the model connection through `jido_ai` / `req_llm`, local-first ([ADR-0005](adr/0005-local-first-llm.md)); cost tracking | | Built 16 Dec ([25](25-agents.md)) |
 | A2 | **Eval suite** ([12](12-evals.md)): scenarios over every polyglot-shop and patient_zero fault, replay of recorded incidents, adversarial cases, in CI | the playground faults (done) | Built 16 Dec; results in [12](12-evals.md#results) |
 | A3 | **Diagnostician and Planner in shadow mode**: they read through the introspection API and the Phase 4 tools, and propose only through `propose/3`; every proposal goes through the gate and waits for a person; compared with what people did | A1, A2 | Built 16 Dec: shadow and propose modes, off by default |
 | A4 | **Legion trial** for the Diagnostician, against the Jido one on the eval suite (accuracy, tokens, wall time) | A2, A3, introspection | Ran 16 Dec: with qwen2.5:7b, 1 of 10 vs Jido's 10 of 10; Jido stays default |
+| A5 | **Agents out of the default build** ([25](25-agents.md#packaging)): first their own app in the repo (`apps/heal_agents`, a `heals-healer-agents` image), then their own repository as a plugin | A1 to A4 | Own app built 16 Dec; own repository next |
 
 Already in place for both tracks: the approvals router, approvers and roles,
 expiry; signed steps and the steps hash; the intent log; the policy gate
@@ -148,7 +149,7 @@ Track A of the build plan above (A1 to A4), started beside grants; M5 and P3 clo
 
 - Jido incident cases, Diagnostician and Planner, local-first models, cost tracking
 - Eval suite over every polyglot-shop and patient-zero fault; Legion spike
-- **kagent adapter (exploring)**, for Kubernetes users, optional: a `Healer.Agent`
+- **kagent adapter (exploring)**, for Kubernetes users, optional: a `HealAgents.Agent`
   adapter that asks a [kagent](https://github.com/kagent-dev/kagent) agent for a
   diagnosis over A2A, reusing its Kubernetes and Prometheus tools; its Agent
   Substrate keeps the agent's memory while the pod is suspended, so a rarely used

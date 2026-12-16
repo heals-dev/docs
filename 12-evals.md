@@ -81,9 +81,9 @@ end
 
 ## Built (16 Dec 2026)
 
-The suite lives in the app: `apps/healer/evals/scenarios.exs` (the
-scenarios), `test/support/evals.ex` (the harness), `test/evals/eval_test.exs`
-(the runs).
+The suite lives with the agents, in `apps/heal_agents`: `evals/scenarios.exs`
+(the scenarios), `test/support/evals.ex` (the harness),
+`test/evals/eval_test.exs` (the runs).
 
 - **Scenarios:** every patient_zero fault (crash loop, slow dependency,
   mailbox leak), every polyglot-shop fault (checkout gateway, payments
@@ -103,7 +103,7 @@ scenarios), `test/support/evals.ex` (the harness), `test/evals/eval_test.exs`
   checks must catch. **Real models are opt-in:** `HEALS_EVAL_MODEL=<id>
   mix test test/evals --only eval` (base URL `HEALS_EVAL_BASE_URL`, default
   Ollama on this host; `HEALS_EVAL_AGENT=legion` for the Legion trial).
-  Results go to `apps/healer/evals/results/`.
+  Results go to `apps/heal_agents/evals/results/`.
 
 ## Results
 

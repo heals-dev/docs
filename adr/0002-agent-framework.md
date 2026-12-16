@@ -12,7 +12,7 @@ Jido, Legion, plain OTP with a hand-rolled LLM loop.
 
 - Use **Jido** (`jido`, `jido_action`, `jido_signal`, `jido_ai`) for incident
   agents, actions and signals in the healer.
-- Wrap agents behind our own `Healer.Agent` behaviour so a single agent can be
+- Wrap agents behind our own `HealAgents.Agent` behaviour so a single agent can be
   swapped for another implementation.
 - Run a time-boxed **Legion spike** for the Diagnostician in Phase 3 and decide
   from eval results.
@@ -28,7 +28,7 @@ Jido, Legion, plain OTP with a hand-rolled LLM loop.
 
 - Built with Jido where it fits today: the read-only tools are Jido
   actions, models go through jido_ai's req_llm. The tool-calling loop is
-  our own `Healer.Agents.Diagnostician`, behind `Healer.Agent`.
+  our own `HealAgents.Diagnostician`, behind `HealAgents.Agent`.
 - The Legion spike ran: the same Diagnostician role, written as Lua scripts
   in Legion's sandbox, on the eval suite. With the local `qwen2.5:7b` it
   finished 1 of 10 scenarios at 2.8 times the tokens; the Jido
