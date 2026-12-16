@@ -600,11 +600,13 @@ SDK. Every order succeeded from then on, and the treatment was kept after the
   connections and healer restarts, not a probe restart. Durable spooling is
   planned.
 - **OTLP/gRPC isn't served**, only OTLP/HTTP.
-- **Generic exception types group too much.** Go's `*errors.errorString`
-  puts unrelated errors of one service into one incident.
-- **A treatment result sent while the link is down is lost.** The healer
-  treats the step as unanswered and rolls back; redelivering results is
-  planned. Probe-side undo data is in memory, so a probe restart loses it.
+- **Generic exception types are split by message shape.** Go's
+  `*errors.errorString` and the like take the message with numbers, ids,
+  addresses and quoted strings replaced; messages that differ in other words
+  still make separate incidents.
+- **Kept treatment results live in memory.** Since protocol 1.4 a result is
+  sent again after a reconnect, but a probe restart loses it, and the
+  probe-side undo data with it.
 - **Health contracts are native rules only.** The OPA/Rego adapter is an
   interface without an implementation; contracts change only with a
   restart; the SDKs send vitals by hand (no helper yet). Contract

@@ -188,9 +188,18 @@ The digest ("what heals did while you were away") is a view of these entries.
 
 ## Build order
 
-1. Grants: case grants on approval requests, then window grants; the digest.
-2. Dry run.
-3. Canary (Kubernetes replicas, feature-flag slices).
-4. Rehearsal on a copy: the Kubernetes namespace copy and the egress isolation
-   first, with dead-letter replay, in the polyglot playground ([20](20-playground.md)).
-5. Revisit grants for agent proposals in Phase 3.
+As decided on 16 Dec 2026; the milestones are in the build plan of the
+roadmap ([06](06-roadmap.md#build-plan-decided-16-dec-2026)).
+
+1. Notifications released (M1), so grant notices and the digest reach people.
+2. Grants (M2): case grants on approval requests, then window grants; a hard
+   end, a budget, ended by a failed or flapping fix, revocable at once; CLI,
+   API and the digest. Propose-only agents start beside this (track A).
+3. Dry run (M3).
+4. Canary (M4): Kubernetes replicas, feature-flag slices.
+5. Grants for agent proposals (M5), only above a minimum eval score.
+6. Rehearsal on a copy, later: the Kubernetes namespace copy and the egress
+   isolation first, with dead-letter replay, in the polyglot playground ([20](20-playground.md)).
+
+A grant's end is a time a person chose. Nothing ever applies because nobody
+answered: an approval request past its expiry never runs.

@@ -76,8 +76,9 @@ Both are used end to end since app commit `6f3c84e`: the healer's executor
 sends one signed step at a time and waits for its result (15 s deadline);
 rollbacks are steps with `ACTION_ROLLBACK`, the `undo_ref` from the applied
 step, and `step_index` 1000 + the original index. The healer accepts a result
-only from a session of the treatment's patient. A result lost to a dropped
-connection counts as no answer.
+only from a session of the treatment's patient. Since 1.4 a result lost to a
+dropped connection is sent again after the reconnect (below); before 1.4 it
+counted as no answer.
 
 A probe that doesn't know a step's outcome sends no result at all: the step
 overran its deadline, or (heal-k8s) its Kubernetes call timed out or lost its
@@ -152,6 +153,39 @@ A 1.1 healer leaves `protocol_version` empty: the probe then sends
 `batch_id` 0 and keeps nothing, as before. A 1.1 probe never sets
 `batch_id`, and the healer doesn't acknowledge it.
 
+## Treatment results after a reconnect (1.4)
+
+A healer that speaks 1.4 says so in `Welcome.protocol_version`, and a probe
+in `Hello.protocol_version`. Between the two:
+
+1. Every `TreatmentResult` carries `session_id`: the session the step arrived
+   on (its `TreatmentStep.session_id`).
+2. The probe keeps each result it sent, or could not send because the stream
+   was down, until the healer answers with a `ResultAck` for its
+   `treatment_id` and `step_index`. The healer acknowledges every result it
+   handled: it reached the treatment, or no running treatment wants it.
+3. After a reconnect, right after the new `Welcome` and before any batch, the
+   probe sends every unacknowledged result again, oldest first, unchanged:
+   `session_id` still names the old session.
+4. Kept results are bounded: at most 16, and none older than 10 minutes. Past
+   either bound the oldest is given up (the Go probes give up a refusal
+   before a result, since a healer can make refusals without signing
+   anything). They live in memory, like batches. A Go or Python SDK that
+   gives up a result it never sent rolls the step back locally, as for an
+   undelivered result before 1.4; the Rust SDK only logs it.
+5. The healer takes a result sent again on a new session only when it names
+   the session the treatment is bound to, comes from the same sender (the
+   same certificate identity) as that session, and is for this patient. The
+   treatment is then bound to the new session (`rebound` in the intent log,
+   reason `result_redelivered`), so its next steps, and any rollback, go to
+   the probe that ran the earlier ones. Anything else is acknowledged and
+   dropped.
+
+The session id is 128 random bits only the healer and that connection's
+probe saw, so another probe of the same patient can't claim its results.
+Before 1.4 a healer sends no `ResultAck` and the probe keeps nothing; a lost
+result is no answer, as above.
+
 ## Queries a BEAM probe answers
 
 | Query | Args | Answers |
@@ -168,7 +202,7 @@ asked.
 
 ## Known limits (v1 draft)
 
-- **Unacknowledged batches live in memory.** A restart of the probe's host
+- **Unacknowledged batches and results live in memory.** A restart of the probe's host
   (the patient, or heal-k8s) loses them; delivery is at least once across
   connection drops and healer restarts, not across probe restarts.
 - **Plaintext only on loopback.** Without TLS the patient comes from `Hello`,
@@ -176,8 +210,10 @@ asked.
 
 ## Versioning
 
-- Package `heals.v1`, protocol version **1.2** (1.1 added `SignedEnvelope.algorithm`;
-  1.2 added `SignalBatch.batch_id`, `BatchAck` and `Welcome.protocol_version`).
+- Package `heals.v1`, protocol version **1.4** (1.1 added `SignedEnvelope.algorithm`;
+  1.2 added `SignalBatch.batch_id`, `BatchAck` and `Welcome.protocol_version`;
+  1.3 bound every step to its session, `TreatmentStep.session_id`; 1.4 added
+  `TreatmentResult.session_id` and `ResultAck`). The healer serves 1.3 and later.
   Within v1, changes only add fields; receivers ignore unknown fields.
 - `Hello` carries the version; the healer refuses a major version it doesn't
   speak, with a clear error.

@@ -2,6 +2,47 @@
 
 Each phase ends with something we can demo against `patient_zero`.
 
+## Build plan (decided 16 Dec 2026)
+
+Where we are: Phase 2 is nearly finished, the release path is out (v0.1.5:
+signed images and chart, `heals doctor`, running on the pilot VM), Phase 4 is
+built and waits for agents, Phase 3 has not started. The work, in order:
+
+| # | Milestone | Needs | Status |
+|---|---|---|---|
+| M1 | **Notifications release**: chat webhooks (Slack, Mattermost, Rocket.Chat), freeze and lift notices, `heals freezes` / `heals lift` and the `lift_freeze` role, the chart's `approvalWebhooks` | approvals (done) | Built and green in CI (app `b09d1e4`); released as v0.1.6. The webhook drill on the pilot VM is for another day |
+| P2 | **Phase 2 finished**: treatment results sent again after a reconnect (protocol 1.4), grouping of generic exception types, ConfigMap revert, a live flagd run of `set_flag` | | Done (16 Dec) |
+| M2 | **Grants** ([22](22-trust-and-evidence.md#grants)): case grant ("act yourself next time") first, then window grant ("until Friday"); a hard end and a budget; ends on a failed or flapping fix; revocable at once (CLI, API, kill switch); CLI and API to create, list and revoke; every covered heal names its grant in the intent log; the digest of what heals did | M1 (the digest and grant notices use the same channels) | Designed, not started |
+| A | **Propose-only agents**, in parallel with M2 (below) | | Not started |
+| M3 | **Dry run** heal mode: plan, gate, each remedy's `validate`, record "would have run", apply nothing; also a cheap check on every agent plan | M2 for the record format; useful to A | Designed, not started |
+| M4 | **Canary**: one replica or a feature-flag slice first, verify, then the rest | M3 | Designed, not started |
+| M5 | **Grants for agent fixes**: a grant may cover agent proposals (`proposers`), per agent and model, only above a minimum eval score, optionally only after a proof | M2, A2, A3 | Not started |
+| P3 | **The rest of Phase 3**: the TypeScript and Java SDKs; the kagent adapter (exploring) | | Not started |
+
+Track A runs beside M2, one step after the other:
+
+| # | Step | Needs | Status |
+|---|---|---|---|
+| A1 | `Healer.Agent` behaviour (so one agent can be swapped for another); Jido (`jido`, `jido_action`, `jido_signal`); the model connection through `jido_ai` / `req_llm`, local-first ([ADR-0005](adr/0005-local-first-llm.md)); cost tracking | | Not started |
+| A2 | **Eval suite** ([12](12-evals.md)): scenarios over every polyglot-shop and patient_zero fault, replay of recorded incidents, adversarial cases, in CI | the playground faults (done) | Not started |
+| A3 | **Diagnostician and Planner in shadow mode**: they read through the introspection API and the Phase 4 tools, and propose only through `propose/3`; every proposal goes through the gate and waits for a person; compared with what people did | A1, A2 | Not started |
+| A4 | **Legion trial** for the Diagnostician, against the Jido one on the eval suite (accuracy, tokens, wall time) | A2, A3, introspection | Not started |
+
+Already in place for both tracks: the approvals router, approvers and roles,
+expiry; signed steps and the steps hash; the intent log; the policy gate
+(verdict, budgets, flapping, frozen, kill switch); the proposal path
+(`propose/3`); the Scribe summary and similar-incident lookup; read-only
+introspection on the BEAM probe (`Healer.Introspect`). Not yet: introspection
+in heal-k8s and the SDKs (only needed when agents diagnose non-BEAM patients).
+
+Rules that hold throughout:
+
+- **Nothing applies because nobody answered.** An approval request past its
+  expiry is `expired` and never runs. "Timeout" in delegation means a
+  time-limited grant a person signed, never an automatic yes.
+- Agents only propose. No agent can approve, or create, widen or extend a grant.
+- Rehearsal on a copy stays under Later; it comes after M4.
+
 ## Phase 0 — Skeleton (built, on branch `phase-0`)
 
 - Repo layout from [04](04-monorepo-layout.md), CI, formatter, Credo
@@ -47,19 +88,20 @@ Then:
 - ✅ **Policy gate**: verdict, offered remedies, frozen, budgets, flapping, autonomy modes, kill switch
 - ✅ **Runbooks as data**; probe executor with the eight admission checks. **Demo done:** patient zero heals a crash loop by itself (`tools/dev/heal-demo.sh`)
 - ✅ **Health contracts** ([21](21-health-contracts.md)): per-patient rules over vitals and signals (counts, latency percentiles, error rate, growth, absent heartbeat), native evaluator for the verdict and verification, OTLP/HTTP metrics; OPA/Rego as an adapter interface (an OPA adapter later)
-- ✅ **Approvals that reach people** ([18](18-approvals-and-heal-modes.md), ADR-0013): exact-steps requests, named approvers with roles, one or two per patient and level, expiry; channels behind one interface: the `heals` CLI, signed webhooks with a signed callback; personal tokens and OIDC sign-in (device flow; Keycloak tested). Chat, email and a FIDO/biometric adapter (human-gate) later. Heal modes: see below and [22](22-trust-and-evidence.md)
-- Treatment results redelivered after a reconnect (today a lost result counts as no answer and rolls back)
-- Better grouping for generic exception types (Go's `*errors.errorString` would put unrelated errors in one incident)
+- ✅ **Approvals that reach people** ([18](18-approvals-and-heal-modes.md), ADR-0013): exact-steps requests, named approvers with roles, one or two per patient and level, expiry; channels behind one interface: the `heals` CLI, signed webhooks with a signed callback; personal tokens and OIDC sign-in (device flow; Keycloak tested). Chat notices built (released in M1); email and a FIDO/biometric adapter (human-gate) later. Heal modes: see below and [22](22-trust-and-evidence.md)
+- ✅ **Treatment results sent again after a reconnect** (protocol 1.4, [14](14-protocol.md)): kept by the probe until a `ResultAck`, taken by the healer only for the bound session and from the same sender, which then binds the treatment to the new session; in the healer, the BEAM probe, heal-k8s and the Go, Python and Rust SDKs
+- ✅ **Grouping for generic exception types**: Go's `*errors.errorString`, Python's `Exception`, Java's `RuntimeException` and the like take the message's shape (numbers, ids, addresses, quoted strings replaced) in the subject, so unrelated errors are separate incidents
 - ✅ **Kubernetes remedies**: roll back a rollout, scale, restart, each scoped to the patient's label; heal-k8s runs signed steps through the Go admission library (`protocol/admission`). **Demo done:** a bad deploy of checkout rolled back by itself on kind and verified
-- ✅ NetworkPolicy isolation (`isolate_workload`, level 3, reversible, opt-in per cluster). Still to come: revert a ConfigMap
-- ✅ OpenFeature flag remedy: `set_flag` in heal-k8s, for flagd ConfigMaps (reversible, scoped to the patient); not yet run against a live flagd
+- ✅ NetworkPolicy isolation (`isolate_workload`, level 3, reversible, opt-in per cluster)
+- ✅ **ConfigMap revert** (`revert_configmap`, level 2, reversible): back to the copy heal-k8s kept once the patient ran stable with it
+- ✅ OpenFeature flag remedy: `set_flag` in heal-k8s, for flagd ConfigMaps (reversible, scoped to the patient); run live on 16 Dec against flagd 0.12.9 on k3s: proposed, approved, applied, flagd served the new variant within 18 s, kept
 - ✅ **SDKs v0: Go, Python and Rust** (remedies, signals, acks, signed treatments, kill switch, dial-out with the heals TLS profile), each in its own repository (`heals-dev/sdk-go`, `sdk-py`, `sdk-rs`; ADR-0011) with the shared conformance vectors. The Go SDK drives the polyglot checkout example (`tools/dev/sdk-demo.sh`: a failing payment gateway healed by `open_circuit`).
 - ✅ **Polyglot playground** ([20](20-playground.md)): `examples/polyglot-shop` on kind, one order flow through orders (Elixir), checkout (Go), payments (Python) and notifications (Rust, as no TypeScript SDK yet); faults cascade and heals treats only the root service
 
 **Demo:** a bad deploy of checkout is rolled back and verified with no human;
 a poison message in payments is quarantined through the Python SDK.
 
-- **Delegated approvals (next, with approvals)**: two forms of one signed,
+- **Delegated approvals (M2 in the build plan above)**: two forms of one signed,
   scoped standing approval.
   - *"Act yourself next time"*, offered while approving a request: if the same
     case comes back (same patient and trigger, the same signed steps), heals
@@ -74,6 +116,7 @@ a poison message in payments is quarantined through the Python SDK.
   budget; a failed or flapping fix ends the grant for that patient; revocable at
   once (CLI, webhook, kill switch); no agent can create, widen or extend a grant;
   every heal names its grant in the intent log, and a digest says what was done.
+  A grant's end is a time a person chose; nothing applies because nobody answered.
 
 ## Release — easy installation
 
@@ -101,6 +144,8 @@ checks the release signature before it runs anything.
 
 ## Phase 3 — Agents diagnose (L3)
 
+Track A of the build plan above (A1 to A4), started beside grants; M5 and P3 close it.
+
 - Jido incident cases, Diagnostician and Planner, local-first models, cost tracking
 - Eval suite over every polyglot-shop and patient-zero fault; Legion spike
 - **kagent adapter (exploring)**, for Kubernetes users, optional: a `Healer.Agent`
@@ -113,7 +158,7 @@ checks the release signature before it runs anything.
   (tool allow-list, no shell, egress policy); ServiceAccount token auth; a pinned
   kagent version. The default stays Jido inside the healer, local-first.
 - **TypeScript and Java SDKs**, right after Go, Python and Rust settle the API
-- **Revisit delegated approvals for agents**: decide how grants cover fixes the
+- **Grants for agent fixes (M5)**: decide how grants cover fixes the
   Diagnostician and Planner propose (for example per agent and model, only with
   a minimum eval score, only after a rehearsal), keeping the Phase 2 guardrails
 
@@ -140,7 +185,7 @@ Deterministic; the agents of Phase 3 plug into its seams later. See
 
 ## Later
 
-- **Proof before apply (exploring).** Evidence for an approval, built on the
+- **Proof before apply.** Dry run (M3) and canary (M4) moved into the build plan above; rehearsal on a copy stays here. Evidence for an approval, built on the
   heal modes in [18](18-approvals-and-heal-modes.md): before a risky fix touches
   production, heals can show it working first. Three levels:
   - **Dry run:** the steps are valid, the gate allows them, the remedy's own

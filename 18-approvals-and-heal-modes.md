@@ -551,7 +551,7 @@ anyone.
 - **Console inbox** with the console (Phase 5).
 - Old requests are kept; a retention job is not built yet.
 
-### Delegated approvals (next)
+### Delegated approvals (next: M2 in the roadmap's build plan)
 
 Two forms of a signed, scoped standing approval: *"act yourself next time"*,
 offered while approving (the same patient, trigger and signed steps, for a time
@@ -560,7 +560,8 @@ patients, reversible up to level 3, at most 10 heals"). Granting needs the
 approvals of the riskiest covered fix; forward-only and level 4 only when named,
 with two signers; a hard end and a budget; a failed or flapping fix ends the
 grant; revocable at once; no agent can create, widen or extend one; every heal
-names its grant in the intent log. See the roadmap ([06](06-roadmap.md)).
+names its grant in the intent log. A grant's end is a time the signers chose;
+it never turns an unanswered request into a yes. See the roadmap ([06](06-roadmap.md)).
 
 ## 2. Heal modes
 

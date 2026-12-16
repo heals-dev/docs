@@ -1257,9 +1257,9 @@ still waiting), `callback_skew_s` 300, and `oidc`:
 | Built (Phase 0–1, start of 2) | Planned |
 |---|---|
 | Signals from OTP reports, telemetry, Kubernetes, Alertmanager, OTLP logs, traces and metrics (protobuf/JSON); health contracts with native rules over signals and vitals ([21](21-health-contracts.md)) | An OPA/Rego contract adapter; contracts changed at runtime |
-| Kubernetes remedies: rollback, scale, restart, NetworkPolicy isolation, OpenFeature flag (flagd), scoped to the patient's label | ConfigMap revert |
+| Kubernetes remedies: rollback, scale, restart, NetworkPolicy isolation, OpenFeature flag (flagd, run live against flagd 0.12), ConfigMap revert to a known-good version, scoped to the patient's label | |
 | Go admission library (`protocol/admission`), conformance-checked | Heal modes ([18](18-approvals-and-heal-modes.md)) |
-| Probe protocol 1.3: delivery acknowledgements, steps bound to one session | Treatment results redelivered after a reconnect |
+| Probe protocol 1.4: delivery acknowledgements, steps bound to one session, treatment results sent again after a reconnect | |
 | mTLS, SPIFFE identity, TLS 1.3 + hybrid PQ everywhere, ML-DSA-87 certificates | |
 | Triage, one process per incident, dedupe, resume, quiet close | Approvals in a console, chat and email |
 | Read-only introspection; Go, Python, Rust SDKs | Agents (Phase 3) |
@@ -1269,7 +1269,7 @@ still waiting), `callback_skew_s` 300, and `oidc`:
 | Approvals: requests bound to exact steps, expiry, named approvers with roles and personal tokens, two people for forward-only and level 4, the approvals API, the `heals` CLI, signed webhooks and callbacks; OIDC sign-in (`heals login`, device flow) | FIDO/biometric approval (exploration) |
 
 Known limits: unacknowledged batches and probe-side undo data are in memory
-only (a probe restart loses them); a treatment result sent while the link is
-down is lost, and the healer treats the step as unanswered; OTLP/gRPC isn't
-served; Go's generic `*errors.errorString` exception type groups unrelated
-errors into one incident. See [06-roadmap.md](06-roadmap.md).
+only (a probe restart loses them), and so are kept treatment results; OTLP/gRPC
+isn't served. A generic exception type (Go's `*errors.errorString`) is told
+apart by its message's shape, so two messages that differ only in wording
+that isn't a number, id or quoted string still make two incidents. See [06-roadmap.md](06-roadmap.md).
