@@ -56,7 +56,7 @@ validation, signal routing and LLM plumbing that Jido already gives us.
 ## Recommendation
 
 1. **Jido as the backbone**: incidents, agents, actions/remedies, signals.
-2. **Hide the agent runtime behind our own behaviour** (`HealAgents.Agent`) so
+2. **Hide the agent runtime behind our own behaviour** (`AgentKit.Agent`) so
    individual agents can be implemented with Jido, Legion or plain code.
 3. **Spike Legion for the Diagnostician** once the read-only introspection API
    exists. Compare it against a Jido tool-calling Diagnostician on the
